@@ -91,9 +91,18 @@ async function loadProducts() {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const apiUrl = process.env.API_URL || html.match(/window\.GRENIN_API_URL\s*=\s*"([^"]+)"/)?.[1];
   if (!apiUrl) throw new Error("Não encontrei window.GRENIN_API_URL no index.html.");
-  const response = await fetch(apiUrl.replace(/\/$/, "") + "/products");
-  if (!response.ok) throw new Error(`A API respondeu ${response.status}.`);
-  return response.json();
+  // Tenta até 4 vezes: falhas passageiras de rede/DNS no GitHub Actions acontecem.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(apiUrl.replace(/\/$/, "") + "/products");
+      if (!response.ok) throw new Error(`A API respondeu ${response.status}.`);
+      return await response.json();
+    } catch (error) {
+      if (attempt >= 4) throw new Error(`Não foi possível ler os produtos da API depois de ${attempt} tentativas: ${error.cause?.code || error.message}`);
+      console.warn(`Tentativa ${attempt} falhou (${error.cause?.code || error.message}). Tentando de novo em ${attempt * 15}s...`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 15000));
+    }
+  }
 }
 
 /* ---------- partes comuns das páginas ---------- */
@@ -252,7 +261,7 @@ function productPage(product, all, categoriesWithProducts) {
       <p class="stock-pill ${status.className}">${status.label}${product.stock > 1 && !product.is_preorder ? ` · ${product.stock} unidades` : ""}</p>
       ${product.desc ? `<p class="product-desc">${esc(product.desc)}</p>` : ""}
       ${product.condition ? `<p class="product-condition"><strong>Conservação:</strong> ${esc(product.condition)} · ${esc(CONDITIONS[product.condition] || "")}</p>` : ""}
-      ${product.is_preorder ? `<p class="product-note">Produto em pré-venda: garante o seu antes de todo mundo. O prazo de entrega é informado no WhatsApp e no Instagram.</p>` : ""}
+      ${product.is_preorder && product.stock > 0 ? `<p class="product-note">Produto em pré-venda: garante o seu antes de todo mundo. O prazo de entrega é informado no WhatsApp e no Instagram.</p>` : ""}
       <div class="product-actions">
         ${mainAction}
         <a class="btn-ghost" href="${whatsapp(`Olá! Tenho interesse no produto ${product.name} (${brl(product.price)}). Pode me passar mais informações?`)}" target="_blank" rel="noopener">Perguntar no WhatsApp</a>
