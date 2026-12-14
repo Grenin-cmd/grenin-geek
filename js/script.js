@@ -81,6 +81,10 @@ function productPageId(id){
   return String(id).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+function productPageUrl(id){
+  return `produto/${encodeURIComponent(productPageId(id))}.html`;
+}
+
 function whatsappLink(message){
   return "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(message);
 }
@@ -193,14 +197,16 @@ function renderProducts(){
         <span class="type-label"><span class="dot"></span>${cat.label}</span>
       </div>
       <div class="${cardImgClass}">${imageHtml}${stockBadgeHtml}${conditionBadgeHtml}</div>
-      <h3>${productsFromApi ? `<a href="produto/${encodeURIComponent(productPageId(p.id))}.html">${escapeHTML(p.name)}</a>` : escapeHTML(p.name)}</h3>
+      <h3>${productsFromApi ? `<a href="${productPageUrl(p.id)}">${escapeHTML(p.name)}</a>` : escapeHTML(p.name)}</h3>
       <p class="desc">${escapeHTML(p.desc)}</p>
       <div class="card-stats">
         <span class="price"><small>R$</small> ${p.price.toFixed(2).replace(".", ",")}</span>
       </div>
       <div class="product-buttons">
         ${cartButtonHtml}
-        <a class="btn-more" href="${knowMoreLink(p.name)}" target="_blank" rel="noopener">Saber Mais</a>
+        ${productsFromApi
+          ? `<a class="btn-more" href="${productPageUrl(p.id)}">Ver detalhes</a>`
+          : `<a class="btn-more" href="${knowMoreLink(p.name)}" target="_blank" rel="noopener">Saber Mais</a>`}
       </div>
     `;
     binder.appendChild(card);
