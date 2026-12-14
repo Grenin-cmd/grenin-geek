@@ -71,3 +71,20 @@ No painel é possível alterar preço e estoque, adicionar produtos, desativar p
 O banco Supabase começa vazio. Execute a migration SQL antes de publicar a função.
 
 Para ter um administrador, crie a conta pela loja publicada e promova-a com o comando SQL da seção acima.
+## SEO: páginas de produto e categoria
+
+O script `scripts/gerar-paginas-seo.mjs` lê o catálogo da API e cria:
+
+- `produto/<id>.html`: uma página por produto, com preço, estoque, botão de compra e dados estruturados (Schema.org `Product`), para aparecer nas buscas do Google e mostrar uma prévia bonita quando o link é compartilhado no WhatsApp;
+- `categoria/<categoria>.html`: uma página por categoria que tem produtos;
+- `sitemap.xml` e os links de categoria no rodapé do `index.html`.
+
+A automação `.github/workflows/seo-pages.yml` roda o script a cada push na `main`, todo dia às 06:17 (horário de Brasília) e quando acionada à mão em **Actions → Atualizar páginas de produtos (SEO) → Run workflow**. Depois de cadastrar ou alterar um produto no painel, rode a automação à mão para a página aparecer na hora.
+
+Para rodar localmente: `node scripts/gerar-paginas-seo.mjs` (ou `PRODUCTS_JSON=arquivo.json node scripts/gerar-paginas-seo.mjs` para testar com um arquivo). Se o site mudar de endereço, defina `SITE_URL` e troque também o endereço no `index.html` e no `robots.txt`.
+
+### Depois de publicar
+
+1. Cadastre o site no [Google Search Console](https://search.google.com/search-console), confirme a propriedade e envie o endereço do `sitemap.xml`.
+2. Crie ou atualize o **Perfil da Empresa no Google** (Google Maps) com o mesmo nome, endereço, telefone e horário do site, e coloque o link do site no perfil.
+3. Coloque o link do site na bio do Instagram.
