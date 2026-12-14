@@ -1,0 +1,118 @@
+/* =========================================================
+   Páginas de produto e de categoria (geradas por scripts/gerar-paginas-seo.mjs)
+   Usa as cores e fontes de style.css.
+   ========================================================= */
+
+:root{
+  --cat-pokemon-tcg: var(--type-electric);
+  --cat-mangas: var(--type-psychic);
+  --cat-colecionaveis: var(--type-fighting);
+  --cat-acessorios: var(--type-colorless);
+  --cat-rpg: var(--type-rpg);
+  --cat-cartas: var(--type-cards);
+}
+
+a.logo{ text-decoration:none; color:inherit; }
+.page-header-link{ padding:9px 16px; font-size:.85rem; }
+.page-main{ padding: 28px 0 64px; min-height: 60vh; }
+
+/* ---------- trilha de navegação ---------- */
+.breadcrumb ol{
+  list-style:none; margin:0 0 24px; padding:0;
+  display:flex; flex-wrap:wrap; gap:6px;
+  font-size:.82rem; color:var(--text-dim);
+}
+.breadcrumb li + li::before{ content:"›"; margin-right:6px; opacity:.6; }
+.breadcrumb a{ text-decoration:none; }
+.breadcrumb a:hover{ color:var(--type-electric); }
+.breadcrumb [aria-current]{ color:var(--text); }
+
+/* ---------- produto ---------- */
+.product-detail{
+  display:grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 40px;
+  align-items:start;
+}
+.product-photo{
+  background:#fff;
+  border: 8px solid var(--cardcolor);
+  border-radius: 18px;
+  aspect-ratio: 1;
+  display:flex; align-items:center; justify-content:center;
+  padding: 18px;
+  color:#55555f; font-family:var(--font-mono);
+}
+.product-photo img{ width:100%; height:100%; object-fit:contain; }
+.product-category{
+  font-family:var(--font-mono); font-size:.75rem; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--cardcolor); font-weight:700;
+}
+.product-info h1{
+  font-family:var(--font-display);
+  font-size: clamp(1.7rem, 4vw, 2.5rem);
+  line-height:1.1;
+  margin: 8px 0 14px;
+}
+.product-price{
+  font-family:var(--font-mono); font-weight:700;
+  font-size: 2rem; color: var(--gold);
+  margin: 0 0 10px;
+}
+.product-desc, .product-condition, .product-note{ color:var(--text-dim); line-height:1.7; margin: 14px 0 0; }
+.product-note{ border-left:3px solid var(--gold); padding-left:12px; }
+.product-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top: 24px; }
+.product-perks{
+  list-style:none; padding:0; margin: 24px 0 0;
+  display:grid; gap:8px; font-size:.9rem; color:var(--text-dim);
+}
+.product-perks li::before{ content:"✓"; color:var(--type-cards); font-weight:700; margin-right:8px; }
+
+.stock-pill{
+  display:inline-block; margin:0;
+  font-size:.75rem; font-weight:600;
+  padding: 4px 10px; border-radius:999px;
+  border:1px solid currentColor;
+}
+.stock-pill.is-in{ color: var(--type-cards); }
+.stock-pill.is-out{ color: #e06a6a; }
+.stock-pill.is-preorder{ color: var(--gold); }
+
+/* ---------- grades de produtos (relacionados e categoria) ---------- */
+.related{ margin-top: 56px; }
+.related h2{ font-family:var(--font-display); font-size:1.5rem; margin:0 0 18px; }
+.mini-grid{
+  display:grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 18px;
+}
+.mini-card{
+  display:flex; flex-direction:column; gap:8px;
+  background: var(--card-face); color:#1a1a20;
+  border: 5px solid var(--cardcolor);
+  border-radius: 14px;
+  padding: 10px;
+  text-decoration:none;
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.mini-card:hover{ transform: translateY(-4px); box-shadow: 0 12px 24px rgba(0,0,0,.3); }
+.mini-card-img{ aspect-ratio: 4/5; background:#fff; border-radius:8px; overflow:hidden; display:block; }
+.mini-card-img img{ width:100%; height:100%; object-fit:contain; }
+.mini-card-name{ font-family:var(--font-display); font-weight:700; line-height:1.2; }
+.mini-card-price{ font-family:var(--font-mono); font-weight:700; }
+.mini-card .stock-pill{ align-self:flex-start; }
+.mini-card .stock-pill.is-in{ color:#1f7a55; }
+.mini-card .stock-pill.is-preorder{ color:#8a5d00; }
+
+.category-hero{ margin-bottom: 28px; border-left: 6px solid var(--cardcolor); padding-left: 18px; }
+.category-hero h1{ font-family:var(--font-display); font-size: clamp(1.6rem, 4vw, 2.4rem); line-height:1.15; margin:0 0 10px; }
+.category-hero p{ color:var(--text-dim); max-width: 70ch; line-height:1.7; margin:0; }
+.category-more{ margin-top: 32px; }
+
+footer nav a{ text-decoration:none; }
+
+@media (max-width: 760px){
+  .product-detail{ grid-template-columns: 1fr; gap: 24px; }
+  .page-header-link{ display:none; }
+  .mini-grid{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
