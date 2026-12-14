@@ -32,8 +32,8 @@ let PRODUCTS = [
   { name: "Coleção Arco-Íris Evoluções Prismáticas", category: "pokemon-tcg", price: 210, desc: "Caixa fechada, 10 pacotes.", image: "assets/produtos/box-eevee.jpg", stock: 0 },
   { name: "Blister Triplo Escuridão Absoluta", category: "pokemon-tcg", price: 42.50, desc: "3 pacotes.", image: "assets/produtos/triple-escuridão.jpg", stock: 0 },
   { name: "Blister Triplo Caos Ascendente", category: "pokemon-tcg", price: 42.50, desc: "3 pacotes.", image: "assets/produtos/triple-caos.jpg", stock: 0 },
-  { name: "Blister Unitário Equilíbrio Perfeito ", category: "pokemon-tcg", price: 13, desc: "Booster unico", image: "assets/produtos/buniequperf.jpg", stock: 1 },
-  { name: "Blister Unitário Escuridão Absoluta ", category: "pokemon-tcg", price: 13, desc: "Booster unico", image: "assets/produtos/bunicoescabs.jpg", stock: 0 },
+  { name: "Blister Unitário Equilíbrio Perfeito", category: "pokemon-tcg", price: 13, desc: "Booster único.", image: "assets/produtos/buniequperf.jpg", stock: 1 },
+  { name: "Blister Unitário Escuridão Absoluta", category: "pokemon-tcg", price: 13, desc: "Booster único.", image: "assets/produtos/bunicoescabs.jpg", stock: 0 },
   { name: "Bleach Remix Vol. 2", category: "mangas", price: 45, desc: "Usado.", image: "assets/produtos/bleach2.jpg", stock: 1 },
   { name: "Bleach Remix Vol. 3", category: "mangas", price: 45, desc: "Usado.", image: "assets/produtos/bleach3.jpg", stock: 1 },
   { name: "Bleach Remix Vol. 4", category: "mangas", price: 45, desc: "Usado.", image: "assets/produtos/bleach4.jpg", stock: 1 },
@@ -156,7 +156,7 @@ function renderProducts(){
     card.style.setProperty("--cardcolor", cat.color);
 
     const imageHtml = p.image
-      ? `<img src="${p.image}" alt="${p.name}" loading="lazy">`
+      ? `<img src="${escapeHTML(p.image)}" alt="${escapeHTML(p.name)}" loading="lazy">`
       : "Imagem do produto";
 
     const cardImgClass = "card-img" + (p.image ? " has-photo" : "");
@@ -185,8 +185,8 @@ function renderProducts(){
         <span class="type-label"><span class="dot"></span>${cat.label}</span>
       </div>
       <div class="${cardImgClass}">${imageHtml}${stockBadgeHtml}${conditionBadgeHtml}</div>
-      <h3>${p.name}</h3>
-      <p class="desc">${p.desc}</p>
+      <h3>${escapeHTML(p.name)}</h3>
+      <p class="desc">${escapeHTML(p.desc)}</p>
       <div class="card-stats">
         <span class="price"><small>R$</small> ${p.price.toFixed(2).replace(".", ",")}</span>
       </div>
@@ -378,7 +378,7 @@ async function renderAccount(){
   accountView.classList.toggle("is-hidden", !user);
 
   if(!user) return;
-  accountSummary.innerHTML = `<strong>${user.name}</strong><span>CPF ${user.cpf}</span><small>${user.street}, ${user.number} · ${user.neighborhood} · CEP ${user.cep}</small>`;
+  accountSummary.innerHTML = `<strong>${escapeHTML(user.name)}</strong><span>CPF ${escapeHTML(user.cpf)}</span><small>${escapeHTML(user.street)}, ${escapeHTML(user.number)} · ${escapeHTML(user.neighborhood)} · CEP ${escapeHTML(user.cep)}</small>`;
   let orders = [];
   try {
     orders = await apiRequest("/orders");
@@ -387,7 +387,7 @@ async function renderAccount(){
     return;
   }
   orderHistory.innerHTML = orders.length ? orders.slice().reverse().map((order) => `
-    <article class="order-card"><div><strong>Pedido #${order.id}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${item.name}`).join(" · ")}</p></article>
+    <article class="order-card"><div><strong>Pedido #${order.id}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${escapeHTML(item.name)}`).join(" · ")}</p></article>
   `).join("") : `<p class="empty-history">Você ainda não fez nenhuma compra.</p>`;
   adminPanel.classList.toggle("is-hidden", !user.isAdmin);
   if(user.isAdmin){
@@ -675,12 +675,41 @@ loginForm.addEventListener("submit", async (event) => {
   }
 });
 
+// Preenche rua e bairro automaticamente pelo CEP (API pública ViaCEP).
+const cepInput = registerForm.querySelector('[name="cep"]');
+const cepStatus = document.getElementById("cepStatus");
+let lastCepLookup = "";
+cepInput.addEventListener("input", async () => {
+  const digits = cepInput.value.replace(/\D/g, "").slice(0, 8);
+  cepInput.value = digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
+  if(digits.length !== 8 || digits === lastCepLookup) return;
+  lastCepLookup = digits;
+  cepStatus.textContent = "Buscando endereço...";
+  try {
+    const response = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+    const address = await response.json();
+    if(!response.ok || address.erro) throw new Error("CEP não encontrado");
+    const street = registerForm.querySelector('[name="street"]');
+    const neighborhood = registerForm.querySelector('[name="neighborhood"]');
+    if(address.logradouro) street.value = address.logradouro;
+    if(address.bairro) neighborhood.value = address.bairro;
+    cepStatus.textContent = address.localidade ? `${address.localidade}/${address.uf}` : "";
+    registerForm.querySelector('[name="number"]').focus();
+  } catch(error) {
+    cepStatus.textContent = "CEP não encontrado";
+  }
+});
+
 registerForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = new FormData(registerForm);
   const cpf = normalizeCpf(data.get("cpf"));
   if(cpf.length !== 11){
     setMessage(registerMessage, "Digite um CPF válido com 11 números.", "error");
+    return;
+  }
+  if(String(data.get("password") || "").length < 8){
+    setMessage(registerMessage, "A senha precisa ter pelo menos 8 caracteres.", "error");
     return;
   }
   try {
@@ -784,7 +813,7 @@ function showPreorderMessage(productName){
   message.innerHTML = `
     <div class="preorder-alert-content">
       <h4>📅 Produto em Pré-venda</h4>
-      <p><strong>"${productName}"</strong> está em pré-venda!</p>
+      <p><strong>"${escapeHTML(productName)}"</strong> está em pré-venda!</p>
       <p>O prazo para entrega ou busca deve ser consultado em nosso <strong>Instagram</strong> ou <strong>WhatsApp</strong>.</p>
       <p>Garantir na pré-venda apenas te garante o produto antes de todo mundo e <strong>não a pronta entrega</strong>.</p>
       <button type="button" class="alert-close">Entendi</button>
@@ -860,7 +889,7 @@ function updateCart(){
     count += item.quantity;
 
     const imageHtml = product.image
-      ? `<img src="${product.image}" alt="${product.name}">`
+      ? `<img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}">`
       : "";
 
     const atLimit = item.quantity >= product.stock;
@@ -870,7 +899,7 @@ function updateCart(){
       <div class="cart-item">
         ${imageHtml}
         <div class="cart-info">
-          <h4>${product.name}</h4>
+          <h4>${escapeHTML(product.name)}</h4>
           <p>${formatBRL(product.price)} cada</p>
           <div class="cart-controls">
             <button type="button" data-action="dec" data-id="${item.id}" aria-label="Diminuir quantidade">−</button>
@@ -1053,8 +1082,13 @@ lightboxClose.addEventListener("click", closeLightbox);
 lightbox.addEventListener("click", (e) => {
   if(e.target === lightbox) closeLightbox();
 });
+// Esc fecha o que estiver aberto por cima: zoom, janela (conta/checkout) ou carrinho.
 document.addEventListener("keydown", (e) => {
-  if(e.key === "Escape") closeLightbox();
+  if(e.key !== "Escape") return;
+  if(lightbox.classList.contains("active")) return closeLightbox();
+  const openModals = document.querySelectorAll(".modal-backdrop.active");
+  if(openModals.length) return closeModal(openModals[openModals.length - 1]);
+  if(cartSidebar.classList.contains("active")) closeCart();
 });
 
 /* =========================================================
