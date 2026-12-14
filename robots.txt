@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /supabase/
+Disallow: /server.js
+
+Sitemap: https://grenin-cmd.github.io/grenin-geek/sitemap.xml

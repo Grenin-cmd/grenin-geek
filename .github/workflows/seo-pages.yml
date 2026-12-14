@@ -1,0 +1,58 @@
+# Gera as páginas de produto e de categoria (SEO) a partir do catálogo da API.
+# Roda a cada push na main, todo dia de manhã e quando acionado à mão em Actions.
+name: Atualizar páginas de produtos (SEO)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "produto/**"
+      - "categoria/**"
+      - "sitemap.xml"
+  schedule:
+    - cron: "17 9 * * *" # 06:17 no horário de Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: seo-pages
+  cancel-in-progress: false
+
+jobs:
+  gerar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Gerar páginas
+        run: node scripts/gerar-paginas-seo.mjs
+
+      - name: Salvar alterações
+        id: commit
+        run: |
+          git add produto categoria sitemap.xml index.html
+          if git diff --cached --quiet; then
+            echo "Nada mudou no catálogo."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Atualiza páginas de produtos e sitemap"
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # Commits feitos por esta automação podem não disparar a publicação do GitHub Pages sozinhos.
+      - name: Pedir nova publicação do site
+        if: steps.commit.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds"
