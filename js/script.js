@@ -76,6 +76,11 @@ function renderConditionOptions(selected = ""){
   ).join("")}`;
 }
 
+// Mesmo formato de nome de arquivo usado por scripts/gerar-paginas-seo.mjs
+function productPageId(id){
+  return String(id).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
 function whatsappLink(message){
   return "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(message);
 }
@@ -99,11 +104,14 @@ const API_BASE = configuredApiUrl
   ? "http://localhost:3000/api"
   : "/api";
 const SESSION_TOKEN_KEY = "grenin-session-token";
+// Só existe página própria (produto/<id>.html) para produtos vindos da API.
+let productsFromApi = false;
 
 async function loadProducts(){
   const response = await fetch(`${API_BASE}/products`);
   if(!response.ok) throw new Error("Não foi possível carregar os produtos.");
   PRODUCTS = await response.json();
+  productsFromApi = true;
   PRODUCTS_BY_ID = {};
   PRODUCTS.forEach((product) => { PRODUCTS_BY_ID[product.id] = product; });
   cart = cart.filter((item) => PRODUCTS_BY_ID[item.id]);
@@ -185,7 +193,7 @@ function renderProducts(){
         <span class="type-label"><span class="dot"></span>${cat.label}</span>
       </div>
       <div class="${cardImgClass}">${imageHtml}${stockBadgeHtml}${conditionBadgeHtml}</div>
-      <h3>${escapeHTML(p.name)}</h3>
+      <h3>${productsFromApi ? `<a href="produto/${encodeURIComponent(productPageId(p.id))}.html">${escapeHTML(p.name)}</a>` : escapeHTML(p.name)}</h3>
       <p class="desc">${escapeHTML(p.desc)}</p>
       <div class="card-stats">
         <span class="price"><small>R$</small> ${p.price.toFixed(2).replace(".", ",")}</span>
@@ -1112,7 +1120,22 @@ async function initializeStore(){
   }
   renderProducts();
   updateCart();
+  addProductFromUrl();
   await renderAccount();
+}
+
+// Páginas de produto mandam para "?add=<id>": coloca o item no carrinho e limpa o endereço.
+function addProductFromUrl(){
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("add");
+  if(!id) return;
+  params.delete("add");
+  const query = params.toString();
+  history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+  const product = PRODUCTS_BY_ID[id];
+  if(!product || product.stock <= 0) return;
+  if(getCartQuantity(id) === 0) addToCart(id);
+  else openCart();
 }
 
 initializeStore();
