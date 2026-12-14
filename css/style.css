@@ -1428,4 +1428,5 @@ footer{
 /* Links de categoria no rodapé e nome do produto clicável */
 .footer-categories{ display:flex; flex-direction:column; gap:4px; }
 .card h3 a{ color:inherit; text-decoration:none; }
-.card h3 a:hover{ text-decoration:underline; }
+.card h3 a:hover{ text-decoration:underline; text-underline-offset:3px; }
+.card-img.has-photo img{ cursor: zoom-in; }
