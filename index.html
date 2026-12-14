@@ -10,13 +10,40 @@
 <meta property="og:description" content="Loja de Pokémon TCG, mangás, colecionáveis e acessórios em Cláudio/MG. Monte sua coleção com retirada na loja ou envio.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://grenin-cmd.github.io/grenin-geek/">
-<meta property="og:image" content="https://grenin-cmd.github.io/grenin-geek/assets/og-image.png">
+<meta property="og:image" content="https://grenin-cmd.github.io/grenin-geek/assets/og-image.jpg">
 <meta property="og:image:width" content="512">
 <meta property="og:image:height" content="512">
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="canonical" href="https://grenin-cmd.github.io/grenin-geek/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Store",
+  "name": "Grenin Geek Store",
+  "description": "Loja de Pokémon TCG, mangás, colecionáveis e acessórios em Cláudio/MG.",
+  "url": "https://grenin-cmd.github.io/grenin-geek/",
+  "logo": "https://grenin-cmd.github.io/grenin-geek/assets/grenin-logo.png",
+  "image": "https://grenin-cmd.github.io/grenin-geek/assets/loja.jpg",
+  "telephone": "+55-37-99944-9137",
+  "address": {
+    "@type": "PostalAddress",
+    "streetAddress": "Rua Argentina, 54 - Novo Mundo",
+    "addressLocality": "Cláudio",
+    "addressRegion": "MG",
+    "addressCountry": "BR"
+  },
+  "openingHoursSpecification": [{
+    "@type": "OpeningHoursSpecification",
+    "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+    "opens": "08:00",
+    "closes": "19:00"
+  }],
+  "sameAs": ["https://instagram.com/greningeekstore"]
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -27,7 +54,7 @@
 <header>
   <div class="header-inner">
     <div class="logo">
-      <div class="logo-mark"><img src="assets/grenin-logo.png" alt="Logo da Grenin Geek Store"></div>
+      <div class="logo-mark"><img src="assets/grenin-logo.webp" alt="Logo da Grenin Geek Store" width="36" height="36"></div>
       <div>
         Grenin Geek Store
         <span class="small">TCG &amp; Cultura Geek</span>
@@ -148,7 +175,7 @@
         </div>
       </div>
       <div class="about-visual">
-        <img src="assets/loja.jpg" alt="Mesa de jogo de Pokémon TCG na Grenin Geek Store">
+        <img src="assets/loja.jpg" alt="Mesa de jogo de Pokémon TCG na Grenin Geek Store" loading="lazy" width="675" height="900">
       </div>
     </div>
   </div>
@@ -250,8 +277,8 @@
         <button class="auth-tab" data-auth-view="register" type="button">Criar cadastro</button>
       </div>
       <form id="loginForm" class="modal-form">
-        <label>CPF<input name="cpf" inputmode="numeric" required placeholder="000.000.000-00"></label>
-        <label>Senha<input name="password" type="password" required minlength="4" placeholder="Sua senha"></label>
+        <label>CPF<input name="cpf" inputmode="numeric" required placeholder="000.000.000-00" autocomplete="username"></label>
+        <label>Senha<input name="password" type="password" required placeholder="Sua senha" autocomplete="current-password"></label>
         <p id="loginMessage" class="form-message"></p>
         <button class="modal-primary" type="submit">Entrar na conta</button>
       </form>
@@ -259,12 +286,12 @@
         <div class="form-grid">
           <label class="field-wide">Nome completo<input name="name" required autocomplete="name"></label>
           <label>CPF<input name="cpf" inputmode="numeric" required></label>
-          <label>CEP<input name="cep" inputmode="numeric" required></label>
+          <label class="cep-label">CEP<input name="cep" inputmode="numeric" required maxlength="9" placeholder="00000-000" autocomplete="postal-code"><small id="cepStatus" class="cep-status" aria-live="polite"></small></label>
           <label class="field-wide">Rua<input name="street" required></label>
           <label>Número<input name="number" required></label>
           <label>Bairro<input name="neighborhood" required></label>
           <label class="field-wide">Complemento <span>(opcional)</span><input name="complement" placeholder="Apartamento, referência..."></label>
-          <label class="field-wide">Senha<input name="password" type="password" required minlength="4"></label>
+          <label class="field-wide">Senha <span>(mínimo 8 caracteres)</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
         </div>
         <p id="registerMessage" class="form-message"></p>
         <button class="modal-primary" type="submit">Criar minha conta</button>

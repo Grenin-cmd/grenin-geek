@@ -1408,3 +1408,8 @@ footer{
   /* ---------- LOJA ---------- */
   .product-buttons{ gap: 8px; }
 }
+
+/* Aviso do preenchimento automático pelo CEP */
+.form-grid label{ align-content:start; }
+.cep-label{ position:relative; }
+.cep-status{ position:absolute; right:0; top:0; font-size:.72rem; font-weight:500; color: inherit; opacity: .8; }

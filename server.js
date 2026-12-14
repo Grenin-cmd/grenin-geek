@@ -17,8 +17,8 @@ const products = [
   ["colecao-arco-iris-evolucoes-prismaticas", "Coleção Arco-Íris Evoluções Prismáticas", "pokemon-tcg", 210, "Caixa fechada, 10 pacotes.", "assets/produtos/box-eevee.jpg", 1],
   ["blister-triplo-escuridao-absoluta", "Blister Triplo Escuridão Absoluta", "pokemon-tcg", 42.5, "3 pacotes.", "assets/produtos/triple-escuridão.jpg", 2],
   ["blister-triplo-caos-ascendente", "Blister Triplo Caos Ascendente", "pokemon-tcg", 42.5, "3 pacotes.", "assets/produtos/triple-caos.jpg", 2],
-  ["blister-unitario-equilibrio-perfeito", "Blister Unitário Equilíbrio Perfeito", "pokemon-tcg", 13, "Booster unico", "assets/produtos/buniequperf.jpg", 2],
-  ["blister-unitario-escuridao-absoluta", "Blister Unitário Escuridão Absoluta", "pokemon-tcg", 13, "Booster unico", "assets/produtos/bunicoescabs.jpg", 1],
+  ["blister-unitario-equilibrio-perfeito", "Blister Unitário Equilíbrio Perfeito", "pokemon-tcg", 13, "Booster único.", "assets/produtos/buniequperf.jpg", 2],
+  ["blister-unitario-escuridao-absoluta", "Blister Unitário Escuridão Absoluta", "pokemon-tcg", 13, "Booster único.", "assets/produtos/bunicoescabs.jpg", 1],
   ["bleach-remix-vol-2", "Bleach Remix Vol. 2", "mangas", 45, "Usado.", "assets/produtos/bleach2.jpg", 1],
   ["bleach-remix-vol-3", "Bleach Remix Vol. 3", "mangas", 45, "Usado.", "assets/produtos/bleach3.jpg", 1],
   ["bleach-remix-vol-4", "Bleach Remix Vol. 4", "mangas", 45, "Usado.", "assets/produtos/bleach4.jpg", 1],
@@ -229,8 +229,19 @@ app.delete("/api/admin/coupons/:code", adminAuth, async (request, response, next
   }
 });
 
+// Bloqueia o CPF por alguns minutos depois de várias senhas erradas seguidas.
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFailures = new Map();
+function recentFailures(cpf) {
+  const now = Date.now();
+  const failures = (loginFailures.get(cpf) || []).filter((time) => now - time < LOGIN_LOCK_MS);
+  if (failures.length) loginFailures.set(cpf, failures); else loginFailures.delete(cpf);
+  return failures;
+}
 app.post("/api/auth/register", async (request, response) => {
-  if (!validateCustomer(request.body) || String(request.body.password || "").length < 4) return response.status(400).json({ error: "Preencha os dados obrigatórios e uma senha de pelo menos 4 caracteres." });
+  if (!validateCustomer(request.body) || String(request.body.password || "").length < MIN_PASSWORD_LENGTH) return response.status(400).json({ error: `Preencha os dados obrigatórios e uma senha de pelo menos ${MIN_PASSWORD_LENGTH} caracteres.` });
   const data = request.body;
   try {
     const passwordHash = await hashPassword(data.password);
@@ -241,9 +252,15 @@ app.post("/api/auth/register", async (request, response) => {
 });
 app.post("/api/auth/login", async (request, response) => {
   try {
-    const result = await database.query("SELECT * FROM users WHERE cpf = $1", [normalizeCpf(request.body.cpf)]);
+    const cpf = normalizeCpf(request.body.cpf);
+    if (recentFailures(cpf).length >= MAX_LOGIN_FAILURES) return response.status(429).json({ error: "Muitas tentativas erradas. Aguarde 15 minutos e tente novamente." });
+    const result = await database.query("SELECT * FROM users WHERE cpf = $1", [cpf]);
     const user = result.rows[0];
-    if (!user || !(await verifyPassword(String(request.body.password || ""), user.password_hash))) return response.status(401).json({ error: "CPF ou senha não encontrados." });
+    if (!user || !(await verifyPassword(String(request.body.password || ""), user.password_hash))) {
+      loginFailures.set(cpf, [...recentFailures(cpf), Date.now()]);
+      return response.status(401).json({ error: "CPF ou senha não encontrados." });
+    }
+    loginFailures.delete(cpf);
     response.json({ user: publicUser(user), token: await createSession(user.id) });
   } catch (error) { response.status(500).json({ error: "Não foi possível fazer login." }); }
 });

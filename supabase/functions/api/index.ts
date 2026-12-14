@@ -5,14 +5,32 @@ const supabase = createClient(
   Deno.env.get("STORE_SERVICE_ROLE_KEY")!
 );
 const cardConditions = new Set(["NM", "SP", "MP", "HP", "DMG"]);
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS"
-};
+// Defina ALLOWED_ORIGINS nos segredos da função (ex: "https://grenin-cmd.github.io,http://localhost:3000")
+// para aceitar chamadas só do site da loja. Sem a variável, qualquer origem é aceita.
+const allowedOrigins = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((origin) => origin.trim()).filter(Boolean);
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MINUTES = 15;
+let corsHeaders: Record<string, string> = {};
+function setCors(request: Request) {
+  const origin = request.headers.get("Origin") || "";
+  const allowOrigin = !allowedOrigins.length ? "*" : allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
+  corsHeaders = {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Vary": "Origin"
+  };
+}
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+function safeEqual(a: string, b: string) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index++) diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  return diff === 0;
 }
 function normalizeCpf(value: unknown) { return String(value || "").replace(/\D/g, ""); }
 function bytesToBase64(bytes: Uint8Array) { return btoa(String.fromCharCode(...bytes)); }
@@ -26,7 +44,7 @@ async function verifyPassword(password: string, stored: string) {
   const [, iterations, salt, expected] = stored.split(":");
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: base64ToBytes(salt), iterations: Number(iterations), hash: "SHA-256" }, key, 256);
-  return bytesToBase64(new Uint8Array(bits)) === expected;
+  return safeEqual(bytesToBase64(new Uint8Array(bits)), expected);
 }
 async function tokenHash(token: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
@@ -55,6 +73,7 @@ function route(request: Request) {
 }
 
 Deno.serve(async (request) => {
+  setCors(request);
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const path = route(request);
@@ -68,7 +87,7 @@ Deno.serve(async (request) => {
 
     if (path === "auth/register" && request.method === "POST") {
       const cpf = normalizeCpf(body.cpf);
-      if (!body.name || cpf.length !== 11 || !body.cep || !body.street || !body.neighborhood || !body.number || String(body.password || "").length < 4) return json({ error: "Preencha os dados obrigatórios e uma senha de pelo menos 4 caracteres." }, 400);
+      if (!body.name || cpf.length !== 11 || !body.cep || !body.street || !body.neighborhood || !body.number || String(body.password || "").length < MIN_PASSWORD_LENGTH) return json({ error: `Preencha os dados obrigatórios e uma senha de pelo menos ${MIN_PASSWORD_LENGTH} caracteres.` }, 400);
       const { data: user, error } = await supabase.from("users").insert({ name: body.name.trim(), cpf, cep: body.cep.trim(), street: body.street.trim(), neighborhood: body.neighborhood.trim(), number: body.number.trim(), complement: String(body.complement || "").trim(), password_hash: await passwordHash(body.password), role: "customer" }).select().single();
       if (error) {
         console.error("REGISTER_ERROR", error);
@@ -78,8 +97,18 @@ Deno.serve(async (request) => {
     }
 
     if (path === "auth/login" && request.method === "POST") {
-      const { data: user } = await supabase.from("users").select().eq("cpf", normalizeCpf(body.cpf)).maybeSingle();
-      if (!user || !(await verifyPassword(String(body.password || ""), user.password_hash))) return json({ error: "CPF ou senha não encontrados." }, 401);
+      const cpf = normalizeCpf(body.cpf);
+      const since = new Date(Date.now() - LOGIN_LOCK_MINUTES * 60000).toISOString();
+      const { count: failures, error: attemptsError } = await supabase.from("login_attempts").select("id", { count: "exact", head: true }).eq("cpf", cpf).gt("attempted_at", since);
+      // Se a tabela login_attempts ainda não existir (migration 008 não executada), o login segue funcionando sem o bloqueio.
+      if (attemptsError) console.error("LOGIN_ATTEMPTS_ERROR", attemptsError);
+      if (!attemptsError && (failures || 0) >= MAX_LOGIN_FAILURES) return json({ error: `Muitas tentativas erradas. Aguarde ${LOGIN_LOCK_MINUTES} minutos e tente novamente.` }, 429);
+      const { data: user } = await supabase.from("users").select().eq("cpf", cpf).maybeSingle();
+      if (!user || !(await verifyPassword(String(body.password || ""), user.password_hash))) {
+        await supabase.from("login_attempts").insert({ cpf });
+        return json({ error: "CPF ou senha não encontrados." }, 401);
+      }
+      await supabase.from("login_attempts").delete().eq("cpf", cpf);
       return json({ user: publicUser(user), token: await createSession(user.id) });
     }
 

@@ -40,14 +40,19 @@ No painel do Supabase:
 4. Execute `supabase/migrations/005_add_card_condition.sql` para salvar a conservação das cartas.
 5. Execute `supabase/migrations/006_add_susto10_coupon.sql` para criar as tabelas de cupons e resgates.
 6. Execute `supabase/migrations/007_manage_coupons.sql` para deixar o SUSTO10 sem validade, carregar os cupons existentes e atualizar o checkout.
-7. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
-8. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
-9. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
-10. Faça commit e aguarde o GitHub Pages atualizar.
+7. Execute `supabase/migrations/008_login_attempts_and_text_fixes.sql` para ativar o bloqueio de tentativas de login (5 senhas erradas = 15 minutos de espera) e corrigir textos dos produtos.
+8. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
+9. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
+10. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
+11. Faça commit e aguarde o GitHub Pages atualizar.
 
 O arquivo `supabase/config.toml` também registra `verify_jwt = false` para deploy feito pela CLI.
 
 Configure o segredo `STORE_SERVICE_ROLE_KEY` na Edge Function com a chave de serviço do projeto. Nunca coloque essa chave no frontend ou no GitHub.
+
+Opcional, mas recomendado: configure também o segredo `ALLOWED_ORIGINS` com o endereço do site (por exemplo `https://grenin-cmd.github.io`). Assim a API só aceita chamadas vindas da loja. Vários endereços podem ser separados por vírgula. Sem esse segredo, a API continua aceitando qualquer origem.
+
+Novas contas precisam de senha com pelo menos 8 caracteres. Contas antigas com senha menor continuam entrando normalmente.
 
 ## Painel administrativo
 
