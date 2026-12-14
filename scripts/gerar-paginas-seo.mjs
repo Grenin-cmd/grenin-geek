@@ -261,7 +261,7 @@ function productPage(product, all, categoriesWithProducts) {
       <p class="stock-pill ${status.className}">${status.label}${product.stock > 1 && !product.is_preorder ? ` · ${product.stock} unidades` : ""}</p>
       ${product.desc ? `<p class="product-desc">${esc(product.desc)}</p>` : ""}
       ${product.condition ? `<p class="product-condition"><strong>Conservação:</strong> ${esc(product.condition)} · ${esc(CONDITIONS[product.condition] || "")}</p>` : ""}
-      ${product.is_preorder ? `<p class="product-note">Produto em pré-venda: garante o seu antes de todo mundo. O prazo de entrega é informado no WhatsApp e no Instagram.</p>` : ""}
+      ${product.is_preorder && product.stock > 0 ? `<p class="product-note">Produto em pré-venda: garante o seu antes de todo mundo. O prazo de entrega é informado no WhatsApp e no Instagram.</p>` : ""}
       <div class="product-actions">
         ${mainAction}
         <a class="btn-ghost" href="${whatsapp(`Olá! Tenho interesse no produto ${product.name} (${brl(product.price)}). Pode me passar mais informações?`)}" target="_blank" rel="noopener">Perguntar no WhatsApp</a>
