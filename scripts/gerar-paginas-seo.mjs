@@ -91,9 +91,18 @@ async function loadProducts() {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const apiUrl = process.env.API_URL || html.match(/window\.GRENIN_API_URL\s*=\s*"([^"]+)"/)?.[1];
   if (!apiUrl) throw new Error("Não encontrei window.GRENIN_API_URL no index.html.");
-  const response = await fetch(apiUrl.replace(/\/$/, "") + "/products");
-  if (!response.ok) throw new Error(`A API respondeu ${response.status}.`);
-  return response.json();
+  // Tenta até 4 vezes: falhas passageiras de rede/DNS no GitHub Actions acontecem.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(apiUrl.replace(/\/$/, "") + "/products");
+      if (!response.ok) throw new Error(`A API respondeu ${response.status}.`);
+      return await response.json();
+    } catch (error) {
+      if (attempt >= 4) throw new Error(`Não foi possível ler os produtos da API depois de ${attempt} tentativas: ${error.cause?.code || error.message}`);
+      console.warn(`Tentativa ${attempt} falhou (${error.cause?.code || error.message}). Tentando de novo em ${attempt * 15}s...`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 15000));
+    }
+  }
 }
 
 /* ---------- partes comuns das páginas ---------- */
