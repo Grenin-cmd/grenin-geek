@@ -11,6 +11,7 @@ const allowedOrigins = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((o
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 15;
+const TEMP_PASSWORD_HOURS = 24;
 let corsHeaders: Record<string, string> = {};
 function setCors(request: Request) {
   const origin = request.headers.get("Origin") || "";
@@ -51,7 +52,18 @@ async function tokenHash(token: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 function publicUser(user: Record<string, unknown>) {
-  return { id: user.id, name: user.name, cpf: user.cpf, cep: user.cep, street: user.street, neighborhood: user.neighborhood, number: user.number, complement: user.complement, isAdmin: user.role === "admin" };
+  return { id: user.id, name: user.name, cpf: user.cpf, cep: user.cep, street: user.street, neighborhood: user.neighborhood, number: user.number, complement: user.complement, isAdmin: user.role === "admin", mustChangePassword: user.must_change_password === true };
+}
+// Senha temporária fácil de ditar: sem letras/números parecidos (l, 1, o, 0).
+function temporaryPassword() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const chars = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+function temporaryPasswordExpired(user: Record<string, unknown>) {
+  if (user.must_change_password !== true || !user.password_reset_at) return false;
+  return Date.now() - new Date(String(user.password_reset_at)).getTime() > TEMP_PASSWORD_HOURS * 3600000;
 }
 async function createSession(userId: number) {
   const token = crypto.randomUUID() + crypto.randomUUID();
@@ -109,6 +121,7 @@ Deno.serve(async (request) => {
         return json({ error: "CPF ou senha não encontrados." }, 401);
       }
       await supabase.from("login_attempts").delete().eq("cpf", cpf);
+      if (temporaryPasswordExpired(user)) return json({ error: "Sua senha temporária expirou. Peça uma nova pelo WhatsApp da loja." }, 401);
       return json({ user: publicUser(user), token: await createSession(user.id) });
     }
 
@@ -133,6 +146,41 @@ Deno.serve(async (request) => {
     if (path.startsWith("admin/") && user.role !== "admin") return json({ error: "Acesso restrito ao administrador." }, 403);
 
     if (path === "me" && request.method === "GET") return json({ user: publicUser(user) });
+    if (path === "me/password" && request.method === "POST") {
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      if (!(await verifyPassword(currentPassword, user.password_hash))) return json({ error: "A senha atual não confere." }, 400);
+      if (newPassword.length < MIN_PASSWORD_LENGTH) return json({ error: `A nova senha precisa ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.` }, 400);
+      if (newPassword === currentPassword) return json({ error: "A nova senha precisa ser diferente da atual." }, 400);
+      const { data: updated, error } = await supabase.from("users").update({ password_hash: await passwordHash(newPassword), must_change_password: false, password_reset_at: null }).eq("id", user.id).select().single();
+      if (error) throw error;
+      // Encerra as outras sessões; a sessão atual continua.
+      const currentToken = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "";
+      await supabase.from("sessions").delete().eq("user_id", user.id).neq("token_hash", await tokenHash(currentToken));
+      return json({ user: publicUser(updated) });
+    }
+
+    if (path === "admin/users" && request.method === "GET") {
+      const cpf = normalizeCpf(new URL(request.url).searchParams.get("cpf"));
+      if (cpf.length !== 11) return json({ error: "Digite o CPF com 11 números." }, 400);
+      const { data: customer, error } = await supabase.from("users").select("id,name,cpf,cep,street,number,neighborhood,complement,role,created_at,must_change_password,password_reset_at").eq("cpf", cpf).maybeSingle();
+      if (error) throw error;
+      if (!customer) return json({ error: "Nenhuma conta encontrada com esse CPF." }, 404);
+      return json(customer);
+    }
+    const resetUserId = path.match(/^admin\/users\/(\d+)\/reset-password$/)?.[1];
+    if (resetUserId && request.method === "POST") {
+      const { data: customer, error } = await supabase.from("users").select("id,name,cpf,role").eq("id", Number(resetUserId)).maybeSingle();
+      if (error) throw error;
+      if (!customer) return json({ error: "Conta não encontrada." }, 404);
+      if (customer.role === "admin") return json({ error: "A senha de um administrador não pode ser redefinida pelo painel." }, 403);
+      const password = temporaryPassword();
+      const { error: updateError } = await supabase.from("users").update({ password_hash: await passwordHash(password), must_change_password: true, password_reset_at: new Date().toISOString() }).eq("id", customer.id);
+      if (updateError) throw updateError;
+      await supabase.from("sessions").delete().eq("user_id", customer.id);
+      await supabase.from("login_attempts").delete().eq("cpf", customer.cpf);
+      return json({ temporaryPassword: password, name: customer.name, expiresInHours: TEMP_PASSWORD_HOURS });
+    }
     const couponCode = path.match(/^coupons\/([^/]+)$/)?.[1];
     if (couponCode && request.method === "GET") {
       const normalizedCode = decodeURIComponent(couponCode).trim().toUpperCase();
