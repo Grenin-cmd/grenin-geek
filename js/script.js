@@ -51,7 +51,7 @@ let PRODUCTS = [
    ========================================================= */
 
 function formatBRL(value){
-  return "R$ " + value.toFixed(2).replace(".", ",");
+  return "R$ " + Number(value || 0).toFixed(2).replace(".", ",");
 }
 
 function escapeHTML(value){
@@ -684,6 +684,7 @@ loginForm.addEventListener("submit", async (event) => {
     loginForm.reset();
     await renderAccount();
     setMessage(loginMessage, "", "");
+    resumeCheckoutIfNeeded();
   } catch(error) {
     setMessage(loginMessage, error.message, "error");
   }
@@ -733,6 +734,7 @@ registerForm.addEventListener("submit", async (event) => {
     localStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
     registerForm.reset();
     await renderAccount();
+    resumeCheckoutIfNeeded();
   } catch(error) {
     setMessage(registerMessage, error.message || "Não foi possível criar a conta.", "error");
   }
@@ -989,19 +991,72 @@ function orderTotals(delivery = "pickup"){
   return { subtotal, discount, shipping: 0, total: subtotal - discount };
 }
 
+/* ---------- Compra sem cadastro (só retirada na loja) ---------- */
+const GUEST_STORAGE_KEY = "grenin-guest";
+const guestFields = document.getElementById("guestFields");
+const guestNameInput = checkoutForm.querySelector('[name="guestName"]');
+const guestPhoneInput = checkoutForm.querySelector('[name="guestPhone"]');
+const shippingOption = document.getElementById("shippingOption");
+const shippingHint = document.getElementById("shippingHint");
+let resumeCheckoutAfterLogin = false;
+
+function readGuest(){
+  try { return JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY)) || {}; } catch(error) { return {}; }
+}
+function saveGuest(guest){
+  try { localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(guest)); } catch(error) { /* navegador sem armazenamento */ }
+}
+function formatPhone(value){
+  const digits = value.replace(/\D/g, "").slice(0, 11);
+  if(digits.length <= 2) return digits;
+  if(digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if(digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+guestPhoneInput.addEventListener("input", () => { guestPhoneInput.value = formatPhone(guestPhoneInput.value); });
+
+// Leva o cliente para entrar/criar conta e, depois do login, volta para o checkout.
+function loginToCheckout(message){
+  resumeCheckoutAfterLogin = true;
+  closeModal(checkoutModal);
+  openAccount();
+  setMessage(loginMessage, message, "error");
+}
+document.getElementById("checkoutLogin").addEventListener("click", () => loginToCheckout("Entre na sua conta para finalizar a compra."));
+shippingOption.addEventListener("click", (event) => {
+  if(currentUser()) return;
+  event.preventDefault();
+  loginToCheckout("Para receber em casa, entre ou crie sua conta com o endereço de entrega.");
+});
+
 function openCheckout(){
   if(cart.length === 0){
     alert("Seu carrinho está vazio!");
     return;
   }
-  if(!currentUser()){
-    openAccount();
-    setMessage(loginMessage, "Entre ou crie sua conta para finalizar a compra.", "error");
-    return;
+  const isGuest = !currentUser();
+  guestFields.classList.toggle("is-hidden", !isGuest);
+  guestNameInput.required = isGuest;
+  guestPhoneInput.required = isGuest;
+  shippingOption.classList.toggle("is-locked", isGuest);
+  shippingHint.textContent = isGuest ? "Para envio, entre ou crie sua conta." : "A taxa de envio poderá ser cobrada.";
+  if(isGuest){
+    checkoutForm.querySelector('input[name="delivery"][value="pickup"]').checked = true;
+    const saved = readGuest();
+    if(saved.name && !guestNameInput.value) guestNameInput.value = saved.name;
+    if(saved.phone && !guestPhoneInput.value) guestPhoneInput.value = formatPhone(saved.phone);
   }
   checkoutMessage.textContent = "";
   checkoutTotal.textContent = formatBRL(orderTotals().total);
   openModal(checkoutModal);
+}
+
+// Depois de entrar ou criar conta a partir do checkout, reabre o checkout.
+function resumeCheckoutIfNeeded(){
+  if(!resumeCheckoutAfterLogin || !currentUser() || cart.length === 0) return;
+  resumeCheckoutAfterLogin = false;
+  closeModal(accountModal);
+  openCheckout();
 }
 
 finishOrderBtn.addEventListener("click", openCheckout);
@@ -1014,25 +1069,38 @@ document.querySelectorAll("input[name=delivery]").forEach((input) => {
 checkoutForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const user = currentUser();
-  if(!user){
-    closeModal(checkoutModal);
-    openAccount();
+  const guest = user ? null : {
+    name: guestNameInput.value.trim(),
+    phone: guestPhoneInput.value.replace(/\D/g, "")
+  };
+  if(guest && guest.name.length < 3){
+    setMessage(checkoutMessage, "Informe seu nome.", "error");
+    guestNameInput.focus();
     return;
   }
-  const delivery = new FormData(checkoutForm).get("delivery");
+  if(guest && (guest.phone.length < 10 || guest.phone.length > 11)){
+    setMessage(checkoutMessage, "Informe um WhatsApp válido com DDD.", "error");
+    guestPhoneInput.focus();
+    return;
+  }
+  const delivery = guest ? "pickup" : new FormData(checkoutForm).get("delivery");
   const totals = orderTotals(delivery);
+  const items = cart.map((item) => ({ id: item.id, quantity: item.quantity }));
+  const coupon = appliedCoupon ? { couponCode: appliedCoupon.code } : {};
+  const submitButton = checkoutForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
   try {
-    await apiRequest("/orders", {
-      method: "POST",
-      body: JSON.stringify({
-        delivery,
-        items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
-        ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {})
-      })
-    });
+    if(guest){
+      await apiRequest("/orders/guest", { method: "POST", body: JSON.stringify({ ...guest, items, ...coupon }) });
+      saveGuest(guest);
+    } else {
+      await apiRequest("/orders", { method: "POST", body: JSON.stringify({ delivery, items, ...coupon }) });
+    }
   } catch(error) {
     setMessage(checkoutMessage, error.message, "error");
     return;
+  } finally {
+    submitButton.disabled = false;
   }
   const lines = cart.map((item) => {
     const product = PRODUCTS_BY_ID[item.id];
@@ -1041,14 +1109,19 @@ checkoutForm.addEventListener("submit", async (event) => {
   let message = `Olá! Gostaria de fazer um pedido na Grenin Geek Store:\n\n${lines}\n\nSubtotal: ${formatBRL(totals.subtotal)}`;
   if(appliedCoupon) message += `\nCupom ${appliedCoupon.code}: - ${formatBRL(totals.discount)}`;
   message += delivery === "shipping" ? "\nForma de recebimento: Envio\nA taxa de envio poderá ser cobrada." : "\nForma de recebimento: Retirada na loja";
-  message += `\nTotal: ${formatBRL(totals.total)}\n\nCliente: ${user.name}\nCPF: ${user.cpf}\nEndereço: ${user.street}, ${user.number}, ${user.neighborhood}, CEP ${user.cep}. ${user.complement}`;
+  message += `\nTotal: ${formatBRL(totals.total)}\n\n`;
+  message += guest
+    ? `Cliente: ${guest.name}\nWhatsApp: ${formatPhone(guest.phone)}\n(Compra sem cadastro)`
+    : `Cliente: ${user.name}\nCPF: ${user.cpf}\nEndereço: ${user.street}, ${user.number}, ${user.neighborhood}, CEP ${user.cep}. ${user.complement}`;
 
   cart = [];
   saveCart();
   updateCart();
   closeModal(checkoutModal);
   closeCart();
-  renderAccount();
+  if(user) renderAccount();
+  // Atualiza o estoque mostrado no catálogo depois do pedido.
+  loadProducts().then(renderProducts).catch(() => {});
   window.open(whatsappLink(message), "_blank", "noopener");
 });
 
