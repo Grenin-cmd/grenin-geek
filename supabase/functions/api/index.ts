@@ -112,6 +112,22 @@ Deno.serve(async (request) => {
       return json({ user: publicUser(user), token: await createSession(user.id) });
     }
 
+    // Compra sem cadastro: só retirada na loja, com nome e WhatsApp. As regras ficam na função do banco.
+    if (path === "orders/guest" && request.method === "POST") {
+      const items = Array.isArray(body.items) ? body.items.slice(0, 50).map((item: { id?: unknown; quantity?: unknown }) => ({ id: String(item?.id || ""), quantity: Number(item?.quantity) })) : [];
+      if (!items.length) return json({ error: "Seu carrinho está vazio." }, 400);
+      const { data: orderId, error } = await supabase.rpc("create_store_order", {
+        p_user_id: null,
+        p_delivery: "pickup",
+        p_items: items,
+        p_coupon_code: typeof body.couponCode === "string" ? body.couponCode.trim().toUpperCase() || null : null,
+        p_guest_name: String(body.name || "").trim().slice(0, 80),
+        p_guest_phone: String(body.phone || "").replace(/\D/g, "").slice(0, 13)
+      });
+      if (error) return json({ error: error.message }, 400);
+      return json({ orderId }, 201);
+    }
+
     const user = await authenticate(request);
     if (["me", "orders"].some((item) => path === item || path.startsWith(`${item}/`)) && !user || path.startsWith("admin/") && !user) return json({ error: "Faça login para continuar." }, 401);
     if (path.startsWith("admin/") && user.role !== "admin") return json({ error: "Acesso restrito ao administrador." }, 403);
