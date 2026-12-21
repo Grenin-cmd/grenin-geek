@@ -342,9 +342,19 @@ const adminInventoryValue = document.getElementById("adminInventoryValue");
 const newCouponForm = document.getElementById("newCouponForm");
 const adminMessage = document.getElementById("adminMessage");
 const newProductForm = document.getElementById("newProductForm");
+const forgotForm = document.getElementById("forgotForm");
+const forgotMessage = document.getElementById("forgotMessage");
+const passwordForm = document.getElementById("passwordForm");
+const passwordMessage = document.getElementById("passwordMessage");
+const accountMain = document.getElementById("accountMain");
+const accountMessage = document.getElementById("accountMessage");
+const customerSearchForm = document.getElementById("customerSearchForm");
+const customerResult = document.getElementById("customerResult");
 
 let sessionToken = localStorage.getItem(SESSION_TOKEN_KEY) || "";
 let sessionUser = null;
+// Senha usada no último login (só em memória), para não pedir de novo na troca obrigatória.
+let lastLoginPassword = "";
 
 async function apiRequest(endpoint, options = {}){
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
@@ -392,6 +402,11 @@ async function renderAccount(){
   accountView.classList.toggle("is-hidden", !user);
 
   if(!user) return;
+  if(user.mustChangePassword){
+    showPasswordForm(true);
+    return;
+  }
+  if(!passwordForm.classList.contains("is-hidden") && passwordForm.dataset.mode === "forced") hidePasswordForm();
   accountSummary.innerHTML = `<strong>${escapeHTML(user.name)}</strong><span>CPF ${escapeHTML(user.cpf)}</span><small>${escapeHTML(user.street)}, ${escapeHTML(user.number)} · ${escapeHTML(user.neighborhood)} · CEP ${escapeHTML(user.cep)}</small>`;
   let orders = [];
   try {
@@ -497,10 +512,13 @@ async function renderAdminProducts(){
         button.classList.toggle("active", selected);
         button.setAttribute("aria-selected", String(selected));
       });
-      const showCoupons = tab.dataset.adminTab === "coupons";
-      adminProductsView.classList.toggle("is-hidden", showCoupons);
-      adminCouponsView.classList.toggle("is-hidden", !showCoupons);
-      if(showCoupons){
+      const selectedView = tab.dataset.adminTab;
+      adminPanel.querySelectorAll("[data-admin-view]").forEach((view) => {
+        view.classList.toggle("is-hidden", view.dataset.adminView !== selectedView);
+      });
+      setMessage(adminMessage, "", "");
+      if(selectedView === "customers") customerSearchForm.querySelector("input").focus();
+      if(selectedView === "coupons"){
         await renderAdminCoupons();
         if(!adminInventoryTimer){
           adminInventoryTimer = window.setInterval(() => {
@@ -668,6 +686,7 @@ document.querySelectorAll("[data-auth-view]").forEach((button) => {
     document.querySelectorAll(".auth-tab").forEach((tab) => tab.classList.toggle("active", tab === button));
     loginForm.classList.toggle("is-hidden", button.dataset.authView !== "login");
     registerForm.classList.toggle("is-hidden", button.dataset.authView !== "register");
+    forgotForm.classList.add("is-hidden");
     setMessage(loginMessage, "", "");
     setMessage(registerMessage, "", "");
   });
@@ -680,6 +699,7 @@ loginForm.addEventListener("submit", async (event) => {
     const result = await apiRequest("/auth/login", { method: "POST", body: JSON.stringify({ cpf: data.get("cpf"), password: data.get("password") }) });
     sessionToken = result.token;
     sessionUser = result.user;
+    lastLoginPassword = result.user.mustChangePassword ? String(data.get("password") || "") : "";
     localStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
     loginForm.reset();
     await renderAccount();
@@ -743,8 +763,176 @@ registerForm.addEventListener("submit", async (event) => {
 document.getElementById("logoutButton").addEventListener("click", () => {
   sessionToken = "";
   sessionUser = null;
+  lastLoginPassword = "";
   localStorage.removeItem(SESSION_TOKEN_KEY);
+  hidePasswordForm();
   renderAccount();
+});
+
+// ---------- Recuperar e alterar senha ----------
+function formatCpf(value){
+  const digits = String(value || "").replace(/\D/g, "").slice(0, 11);
+  return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{0,2})/, (all, a, b, c, d) => `${a}.${b}.${c}${d ? "-" + d : ""}`);
+}
+
+function showForgotForm(show){
+  loginForm.classList.toggle("is-hidden", show);
+  forgotForm.classList.toggle("is-hidden", !show);
+  setMessage(forgotMessage, "", "");
+  setMessage(loginMessage, "", "");
+  if(show){
+    const typedCpf = loginForm.querySelector('[name="cpf"]').value;
+    if(typedCpf) forgotForm.querySelector('[name="cpf"]').value = typedCpf;
+    forgotForm.querySelector('[name="cpf"]').focus();
+  }
+}
+
+document.getElementById("forgotPasswordButton").addEventListener("click", () => showForgotForm(true));
+document.getElementById("forgotBackButton").addEventListener("click", () => showForgotForm(false));
+forgotForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const cpf = normalizeCpf(forgotForm.querySelector('[name="cpf"]').value);
+  if(cpf.length !== 11){
+    setMessage(forgotMessage, "Digite o CPF da sua conta com 11 números.", "error");
+    return;
+  }
+  const message = `Olá! Esqueci a senha da minha conta na Grenin Geek Store. Meu CPF é ${formatCpf(cpf)}. Pode me enviar uma senha temporária?`;
+  window.open(whatsappLink(message), "_blank", "noopener");
+  setMessage(forgotMessage, "Pronto! Envie a mensagem no WhatsApp e aguarde a senha temporária. Depois volte aqui e entre com ela.", "success");
+});
+
+function showPasswordForm(forced){
+  passwordForm.dataset.mode = forced ? "forced" : "voluntary";
+  passwordForm.reset();
+  setMessage(passwordMessage, "", "");
+  document.getElementById("passwordFormTitle").textContent = forced ? "Crie uma senha nova" : "Alterar senha";
+  document.getElementById("passwordFormHint").textContent = forced
+    ? "Você entrou com uma senha temporária. Para continuar, escolha uma senha nova com pelo menos 8 caracteres."
+    : "Escolha uma senha nova com pelo menos 8 caracteres. Por segurança, suas outras sessões abertas serão encerradas.";
+  const askCurrent = !(forced && lastLoginPassword);
+  document.getElementById("currentPasswordField").classList.toggle("is-hidden", !askCurrent);
+  passwordForm.querySelector('[name="currentPassword"]').required = askCurrent;
+  document.getElementById("passwordCancelButton").classList.toggle("is-hidden", forced);
+  passwordForm.classList.remove("is-hidden");
+  accountMain.classList.add("is-hidden");
+  passwordForm.querySelector(askCurrent ? '[name="currentPassword"]' : '[name="newPassword"]').focus();
+}
+
+function hidePasswordForm(){
+  passwordForm.classList.add("is-hidden");
+  passwordForm.dataset.mode = "";
+  passwordForm.reset();
+  accountMain.classList.remove("is-hidden");
+}
+
+document.getElementById("changePasswordButton").addEventListener("click", () => {
+  setMessage(accountMessage, "", "");
+  showPasswordForm(false);
+});
+document.getElementById("passwordCancelButton").addEventListener("click", hidePasswordForm);
+passwordForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = new FormData(passwordForm);
+  const forced = passwordForm.dataset.mode === "forced";
+  const currentPassword = forced && lastLoginPassword ? lastLoginPassword : String(data.get("currentPassword") || "");
+  const newPassword = String(data.get("newPassword") || "");
+  if(newPassword.length < 8){
+    setMessage(passwordMessage, "A nova senha precisa ter pelo menos 8 caracteres.", "error");
+    return;
+  }
+  if(newPassword !== data.get("confirmPassword")){
+    setMessage(passwordMessage, "As duas senhas novas não são iguais.", "error");
+    return;
+  }
+  try {
+    const result = await apiRequest("/me/password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
+    sessionUser = result.user;
+    lastLoginPassword = "";
+    hidePasswordForm();
+    await renderAccount();
+    setMessage(accountMessage, "Senha alterada com sucesso!", "success");
+    resumeCheckoutIfNeeded();
+  } catch(error) {
+    setMessage(passwordMessage, error.message, "error");
+  }
+});
+
+// Painel admin: buscar cliente pelo CPF e gerar senha temporária.
+let adminCustomer = null;
+function renderCustomerResult(temporary){
+  const customer = adminCustomer;
+  if(!customer){
+    customerResult.innerHTML = "";
+    return;
+  }
+  const isAdminAccount = customer.role === "admin";
+  const created = customer.created_at ? new Date(customer.created_at).toLocaleDateString("pt-BR") : "-";
+  const pending = customer.must_change_password ? `<span class="admin-status is-inactive">Senha temporária pendente</span>` : "";
+  let tempBox = "";
+  if(temporary){
+    const firstName = String(temporary.name || "").split(" ")[0];
+    const text = `Olá, ${firstName}! Sua senha temporária da Grenin Geek Store é: ${temporary.temporaryPassword}\nEla vale por ${temporary.expiresInHours} horas. Entre no site, use seu CPF e essa senha, e crie uma senha nova.`;
+    tempBox = `<div class="temp-password-box">
+        <span>Senha temporária</span>
+        <strong data-temp-password>${escapeHTML(temporary.temporaryPassword)}</strong>
+        <textarea readonly rows="3" data-temp-message>${escapeHTML(text)}</textarea>
+        <button class="modal-primary" type="button" data-copy-temp>Copiar mensagem para o WhatsApp</button>
+      </div>`;
+  }
+  customerResult.innerHTML = `<article class="customer-card">
+      <div class="customer-card-head"><strong>${escapeHTML(customer.name)}</strong>${pending}</div>
+      <small>CPF ${escapeHTML(formatCpf(customer.cpf))} · cliente desde ${escapeHTML(created)}</small>
+      <small>${escapeHTML(customer.street)}, ${escapeHTML(customer.number)} · ${escapeHTML(customer.neighborhood)} · CEP ${escapeHTML(customer.cep)}</small>
+      ${isAdminAccount
+        ? `<p class="admin-help">Esta é uma conta de administrador. A senha dela não pode ser trocada pelo painel.</p>`
+        : `<button class="modal-secondary" type="button" data-reset-password>Gerar senha temporária</button>`}
+      ${tempBox}
+    </article>`;
+}
+
+customerSearchForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const cpf = normalizeCpf(customerSearchForm.querySelector("input").value);
+  adminCustomer = null;
+  renderCustomerResult();
+  if(cpf.length !== 11){
+    setMessage(adminMessage, "Digite o CPF com 11 números.", "error");
+    return;
+  }
+  try {
+    adminCustomer = await apiRequest(`/admin/users?cpf=${cpf}`);
+    setMessage(adminMessage, "", "");
+    renderCustomerResult();
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+
+customerResult.addEventListener("click", async (event) => {
+  if(event.target.closest("[data-reset-password]") && adminCustomer){
+    const ok = confirm(`Gerar uma senha temporária para ${adminCustomer.name}?\n\nA senha atual dele deixa de funcionar e ele sai da conta em todos os aparelhos.`);
+    if(!ok) return;
+    try {
+      const result = await apiRequest(`/admin/users/${adminCustomer.id}/reset-password`, { method: "POST", body: "{}" });
+      adminCustomer.must_change_password = true;
+      renderCustomerResult(result);
+      setMessage(adminMessage, "Senha temporária gerada. Copie a mensagem e envie para o cliente.", "success");
+    } catch(error) {
+      setMessage(adminMessage, error.message, "error");
+    }
+    return;
+  }
+  const copyButton = event.target.closest("[data-copy-temp]");
+  if(copyButton){
+    const textarea = customerResult.querySelector("[data-temp-message]");
+    try {
+      await navigator.clipboard.writeText(textarea.value);
+    } catch(error) {
+      textarea.select();
+      document.execCommand("copy");
+    }
+    copyButton.textContent = "Mensagem copiada!";
+  }
 });
 
 function saveCart(){
@@ -1034,6 +1222,12 @@ function openCheckout(){
     alert("Seu carrinho está vazio!");
     return;
   }
+  if(currentUser()?.mustChangePassword){
+    resumeCheckoutAfterLogin = true;
+    closeCart();
+    openAccount();
+    return;
+  }
   const isGuest = !currentUser();
   guestFields.classList.toggle("is-hidden", !isGuest);
   guestNameInput.required = isGuest;
@@ -1053,7 +1247,7 @@ function openCheckout(){
 
 // Depois de entrar ou criar conta a partir do checkout, reabre o checkout.
 function resumeCheckoutIfNeeded(){
-  if(!resumeCheckoutAfterLogin || !currentUser() || cart.length === 0) return;
+  if(!resumeCheckoutAfterLogin || !currentUser() || currentUser().mustChangePassword || cart.length === 0) return;
   resumeCheckoutAfterLogin = false;
   closeModal(accountModal);
   openCheckout();

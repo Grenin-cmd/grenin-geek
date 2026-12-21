@@ -386,6 +386,17 @@
         <label>Senha<input name="password" type="password" required placeholder="Sua senha" autocomplete="current-password"></label>
         <p id="loginMessage" class="form-message"></p>
         <button class="modal-primary" type="submit">Entrar na conta</button>
+        <button id="forgotPasswordButton" class="link-button forgot-link" type="button">Esqueci minha senha</button>
+      </form>
+      <form id="forgotForm" class="modal-form is-hidden">
+        <div class="password-notice">
+          <strong>Recuperar senha</strong>
+          <p>Mande seu CPF pelo WhatsApp da loja. A gente confere seu cadastro e envia uma senha temporária, que vale por 24 horas. Depois é só entrar e criar uma senha nova.</p>
+        </div>
+        <label>CPF da conta<input name="cpf" inputmode="numeric" required placeholder="000.000.000-00"></label>
+        <p id="forgotMessage" class="form-message"></p>
+        <button class="modal-primary" type="submit">Pedir nova senha pelo WhatsApp</button>
+        <button id="forgotBackButton" class="link-button forgot-link" type="button">Voltar para o login</button>
       </form>
       <form id="registerForm" class="modal-form is-hidden">
         <div class="form-grid">
@@ -403,7 +414,22 @@
       </form>
     </div>
     <div id="accountView" class="is-hidden">
+      <form id="passwordForm" class="modal-form is-hidden">
+        <div class="password-notice">
+          <strong id="passwordFormTitle">Alterar senha</strong>
+          <p id="passwordFormHint">Escolha uma senha nova com pelo menos 8 caracteres.</p>
+        </div>
+        <label id="currentPasswordField">Senha atual<input name="currentPassword" type="password" autocomplete="current-password"></label>
+        <label>Nova senha <span>(mínimo 8 caracteres)</span><input name="newPassword" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label>Repita a nova senha<input name="confirmPassword" type="password" required minlength="8" autocomplete="new-password"></label>
+        <p id="passwordMessage" class="form-message"></p>
+        <button class="modal-primary" type="submit">Salvar nova senha</button>
+        <button id="passwordCancelButton" class="link-button forgot-link" type="button">Cancelar</button>
+      </form>
+      <div id="accountMain">
       <div class="account-summary" id="accountSummary"></div>
+      <p id="accountMessage" class="form-message"></p>
+      <button id="changePasswordButton" class="link-button" type="button">Alterar senha</button>
       <h3>Histórico de compras</h3>
       <div id="orderHistory" class="order-history"></div>
       <section id="adminPanel" class="admin-panel is-hidden">
@@ -415,6 +441,7 @@
         <div class="admin-tabs" role="tablist" aria-label="Seções administrativas">
           <button class="admin-tab active" type="button" data-admin-tab="products" aria-selected="true">Produtos</button>
           <button class="admin-tab" type="button" data-admin-tab="coupons" aria-selected="false">Cupons e estoque</button>
+          <button class="admin-tab" type="button" data-admin-tab="customers" aria-selected="false">Clientes</button>
         </div>
         <p id="adminMessage" class="form-message"></p>
         <div id="adminProductsView" data-admin-view="products">
@@ -473,7 +500,17 @@
           </div>
           <div id="adminCoupons" class="admin-coupons"></div>
         </div>
+        <div id="adminCustomersView" data-admin-view="customers" class="is-hidden">
+          <div class="admin-section-heading"><h4>Buscar cliente</h4><span>SENHA</span></div>
+          <p class="admin-help">Quando um cliente pedir uma senha nova pelo WhatsApp, busque o CPF, confira o nome e o endereço com ele e gere uma senha temporária.</p>
+          <form id="customerSearchForm" class="admin-customer-search">
+            <input name="cpf" inputmode="numeric" required placeholder="CPF do cliente">
+            <button class="modal-primary" type="submit">Buscar</button>
+          </form>
+          <div id="customerResult"></div>
+        </div>
       </section>
+      </div>
       <button id="logoutButton" class="modal-secondary" type="button">Sair da conta</button>
     </div>
   </section>
