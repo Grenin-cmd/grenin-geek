@@ -1438,3 +1438,23 @@ footer{
 .link-button{ background:none; border:0; padding:0; color:var(--gold); font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
 .delivery-option.is-locked{ opacity:.65; cursor:pointer; }
 .delivery-option.is-locked input{ pointer-events:none; }
+
+/* Recuperar e alterar senha */
+.forgot-link{ justify-self:center; margin-top:4px; font-size:.86rem; }
+#changePasswordButton{ display:inline-block; margin:2px 0 14px; font-size:.86rem; }
+.password-notice{ padding:14px 16px; border:1px solid rgba(245,197,66,.25); border-radius:10px; background:rgba(245,197,66,.06); }
+.password-notice strong{ display:block; margin-bottom:4px; color:var(--text); }
+.password-notice p{ margin:0; color:var(--text-dim); font-size:.86rem; line-height:1.55; }
+.admin-help{ margin:0 0 12px; color:var(--text-dim); font-size:.8rem; line-height:1.55; }
+.admin-customer-search{ display:flex; gap:10px; margin-bottom:14px; }
+.admin-customer-search input{ flex:1; min-width:0; min-height:40px; border:1px solid var(--ink-3); border-radius:7px; background:var(--ink); color:var(--text); padding:8px 10px; font:inherit; }
+.admin-customer-search .modal-primary{ width:auto; padding:10px 18px; }
+.customer-card{ display:grid; gap:6px; padding:14px; border:1px solid var(--ink-3); border-radius:10px; background:var(--ink); }
+.customer-card small{ color:var(--text-dim); }
+.customer-card-head{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.customer-card-head .admin-status{ grid-row:auto; }
+.customer-card .modal-secondary{ margin-top:8px; }
+.temp-password-box{ display:grid; gap:8px; margin-top:10px; padding:12px; border-radius:10px; background:rgba(69,184,138,.08); border:1px solid rgba(69,184,138,.3); }
+.temp-password-box span{ color:var(--text-dim); font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; }
+.temp-password-box strong{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:1.5rem; letter-spacing:.08em; color:#72d6ad; }
+.temp-password-box textarea{ width:100%; resize:vertical; border:1px solid var(--ink-3); border-radius:7px; background:var(--ink-2,var(--ink)); color:var(--text); padding:8px; font:inherit; font-size:.82rem; }

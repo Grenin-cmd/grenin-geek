@@ -42,10 +42,11 @@ No painel do Supabase:
 6. Execute `supabase/migrations/007_manage_coupons.sql` para deixar o SUSTO10 sem validade, carregar os cupons existentes e atualizar o checkout.
 7. Execute `supabase/migrations/008_login_attempts_and_text_fixes.sql` para ativar o bloqueio de tentativas de login (5 senhas erradas = 15 minutos de espera) e corrigir textos dos produtos.
 8. Execute `supabase/migrations/009_guest_checkout.sql` para liberar a compra sem cadastro (retirada na loja com nome e WhatsApp).
-9. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
-10. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
-11. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
-12. Faça commit e aguarde o GitHub Pages atualizar.
+9. Execute `supabase/migrations/010_password_reset.sql` para ativar a recuperação de senha (senha temporária e troca obrigatória).
+10. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
+11. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
+12. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
+13. Faça commit e aguarde o GitHub Pages atualizar.
 
 O arquivo `supabase/config.toml` também registra `verify_jwt = false` para deploy feito pela CLI.
 
@@ -58,6 +59,15 @@ Novas contas precisam de senha com pelo menos 8 caracteres. Contas antigas com s
 ## Compra sem cadastro
 
 Clientes sem conta podem finalizar pedidos de **retirada na loja** informando só nome e WhatsApp. Para envio, o site pede que a pessoa entre ou crie a conta, porque o endereço é necessário. Cupons de uso único por conta (como o SUSTO10) também exigem login. Para evitar reservas falsas de estoque, cada WhatsApp pode fazer até 3 pedidos sem cadastro por dia, e a loja aceita no máximo 15 pedidos sem cadastro por hora. Os pedidos ficam na tabela `orders` com `guest_name` e `guest_phone` preenchidos.
+
+## Recuperar senha
+
+1. O cliente clica em **Esqueci minha senha** na tela de login, digita o CPF e manda a mensagem pronta pelo WhatsApp da loja.
+2. No painel administrativo, aba **Clientes**, busque o CPF, confira com o cliente o nome e o endereço e clique em **Gerar senha temporária**.
+3. Clique em **Copiar mensagem para o WhatsApp** e envie para o cliente. A senha temporária vale por 24 horas e a senha antiga para de funcionar na hora.
+4. Ao entrar com a senha temporária, o cliente é obrigado a criar uma senha nova antes de comprar. As outras sessões abertas da conta são encerradas.
+
+Qualquer cliente também pode trocar a senha em **Minha conta → Alterar senha**. A senha de uma conta de administrador não pode ser trocada pelo painel; para isso, use o SQL Editor do Supabase.
 
 ## Painel administrativo
 
