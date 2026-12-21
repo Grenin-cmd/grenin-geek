@@ -56,6 +56,8 @@ async function initializeDatabase() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0;
     ALTER TABLE orders ALTER COLUMN user_id DROP NOT NULL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_name TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_phone TEXT;
     CREATE TABLE IF NOT EXISTS order_items (
@@ -123,7 +125,18 @@ function verifyPassword(password, stored) {
   }));
 }
 function publicUser(user) {
-  return { id: user.id, name: user.name, cpf: user.cpf, cep: user.cep, street: user.street, neighborhood: user.neighborhood, number: user.number, complement: user.complement, isAdmin: user.role === "admin" };
+  return { id: user.id, name: user.name, cpf: user.cpf, cep: user.cep, street: user.street, neighborhood: user.neighborhood, number: user.number, complement: user.complement, isAdmin: user.role === "admin", mustChangePassword: user.must_change_password === true };
+}
+// Recuperação de senha (mesmas regras da Edge Function): senha temporária válida por 24 horas.
+const TEMP_PASSWORD_HOURS = 24;
+function temporaryPassword() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const chars = Array.from(crypto.randomBytes(8), (byte) => alphabet[byte % alphabet.length]).join("");
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+function temporaryPasswordExpired(user) {
+  if (user.must_change_password !== true || !user.password_reset_at) return false;
+  return Date.now() - new Date(user.password_reset_at).getTime() > TEMP_PASSWORD_HOURS * 3600000;
 }
 async function createSession(userId) {
   const token = crypto.randomBytes(32).toString("hex");
@@ -264,10 +277,46 @@ app.post("/api/auth/login", async (request, response) => {
       return response.status(401).json({ error: "CPF ou senha não encontrados." });
     }
     loginFailures.delete(cpf);
+    if (temporaryPasswordExpired(user)) return response.status(401).json({ error: "Sua senha temporária expirou. Peça uma nova pelo WhatsApp da loja." });
     response.json({ user: publicUser(user), token: await createSession(user.id) });
   } catch (error) { response.status(500).json({ error: "Não foi possível fazer login." }); }
 });
 app.get("/api/me", auth, (request, response) => response.json({ user: publicUser(request.user) }));
+app.post("/api/me/password", auth, async (request, response, next) => {
+  try {
+    const currentPassword = String(request.body.currentPassword || "");
+    const newPassword = String(request.body.newPassword || "");
+    if (!(await verifyPassword(currentPassword, request.user.password_hash))) return response.status(400).json({ error: "A senha atual não confere." });
+    if (newPassword.length < MIN_PASSWORD_LENGTH) return response.status(400).json({ error: `A nova senha precisa ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.` });
+    if (newPassword === currentPassword) return response.status(400).json({ error: "A nova senha precisa ser diferente da atual." });
+    const updated = await database.query("UPDATE users SET password_hash = $1, must_change_password = FALSE, password_reset_at = NULL WHERE id = $2 RETURNING *", [await hashPassword(newPassword), request.user.id]);
+    const currentToken = request.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
+    await database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", [request.user.id, crypto.createHash("sha256").update(currentToken).digest("hex")]);
+    response.json({ user: publicUser(updated.rows[0]) });
+  } catch (error) { next(error); }
+});
+app.get("/api/admin/users", adminAuth, async (request, response, next) => {
+  try {
+    const cpf = normalizeCpf(request.query.cpf);
+    if (cpf.length !== 11) return response.status(400).json({ error: "Digite o CPF com 11 números." });
+    const result = await database.query("SELECT id, name, cpf, cep, street, number, neighborhood, complement, role, created_at, must_change_password, password_reset_at FROM users WHERE cpf = $1", [cpf]);
+    if (!result.rows[0]) return response.status(404).json({ error: "Nenhuma conta encontrada com esse CPF." });
+    response.json(result.rows[0]);
+  } catch (error) { next(error); }
+});
+app.post("/api/admin/users/:id/reset-password", adminAuth, async (request, response, next) => {
+  try {
+    const result = await database.query("SELECT id, name, cpf, role FROM users WHERE id = $1", [Number(request.params.id) || 0]);
+    const customer = result.rows[0];
+    if (!customer) return response.status(404).json({ error: "Conta não encontrada." });
+    if (customer.role === "admin") return response.status(403).json({ error: "A senha de um administrador não pode ser redefinida pelo painel." });
+    const password = temporaryPassword();
+    await database.query("UPDATE users SET password_hash = $1, must_change_password = TRUE, password_reset_at = NOW() WHERE id = $2", [await hashPassword(password), customer.id]);
+    await database.query("DELETE FROM sessions WHERE user_id = $1", [customer.id]);
+    loginFailures.delete(customer.cpf);
+    response.json({ temporaryPassword: password, name: customer.name, expiresInHours: TEMP_PASSWORD_HOURS });
+  } catch (error) { next(error); }
+});
 app.get("/api/orders", auth, async (request, response, next) => {
   try {
     const orders = (await database.query("SELECT id, delivery, total, TO_CHAR(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS date FROM orders WHERE user_id = $1 ORDER BY id DESC", [request.user.id])).rows;
