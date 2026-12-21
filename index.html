@@ -488,9 +488,16 @@
       <p>Escolha entre retirada na loja ou envio. A taxa de envio poderá ser cobrada.</p>
     </div>
     <form id="checkoutForm" class="modal-form">
+      <div id="guestFields" class="guest-fields is-hidden">
+        <p class="guest-intro"><strong>Compre sem cadastro.</strong> Informe seu nome e WhatsApp para retirar na loja. <button id="checkoutLogin" class="link-button" type="button">Já tenho conta</button></p>
+        <div class="form-grid">
+          <label>Seu nome<input name="guestName" autocomplete="name" maxlength="80" placeholder="Como devemos te chamar"></label>
+          <label>WhatsApp<input name="guestPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="16" placeholder="(37) 99999-9999"></label>
+        </div>
+      </div>
       <div class="delivery-options">
         <label class="delivery-option"><input type="radio" name="delivery" value="pickup" checked><span><strong>Retirada na loja</strong><small>Rua Argentina, 54 · Cláudio/MG<br>Sem taxa de entrega</small></span></label>
-        <label class="delivery-option"><input type="radio" name="delivery" value="shipping"><span><strong>Enviar para meu endereço</strong><small>A taxa de envio poderá ser cobrada.</small></span></label>
+        <label class="delivery-option" id="shippingOption"><input type="radio" name="delivery" value="shipping"><span><strong>Enviar para meu endereço</strong><small id="shippingHint">A taxa de envio poderá ser cobrada.</small></span></label>
       </div>
       <div class="checkout-total"><span>Total do pedido</span><strong id="checkoutTotal">R$ 0,00</strong></div>
       <p id="checkoutMessage" class="form-message"></p>

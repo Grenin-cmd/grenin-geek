@@ -41,10 +41,11 @@ No painel do Supabase:
 5. Execute `supabase/migrations/006_add_susto10_coupon.sql` para criar as tabelas de cupons e resgates.
 6. Execute `supabase/migrations/007_manage_coupons.sql` para deixar o SUSTO10 sem validade, carregar os cupons existentes e atualizar o checkout.
 7. Execute `supabase/migrations/008_login_attempts_and_text_fixes.sql` para ativar o bloqueio de tentativas de login (5 senhas erradas = 15 minutos de espera) e corrigir textos dos produtos.
-8. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
-9. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
-10. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
-11. Faça commit e aguarde o GitHub Pages atualizar.
+8. Execute `supabase/migrations/009_guest_checkout.sql` para liberar a compra sem cadastro (retirada na loja com nome e WhatsApp).
+9. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
+10. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
+11. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
+12. Faça commit e aguarde o GitHub Pages atualizar.
 
 O arquivo `supabase/config.toml` também registra `verify_jwt = false` para deploy feito pela CLI.
 
@@ -53,6 +54,10 @@ Configure o segredo `STORE_SERVICE_ROLE_KEY` na Edge Function com a chave de ser
 Opcional, mas recomendado: configure também o segredo `ALLOWED_ORIGINS` com o endereço do site (por exemplo `https://grenin-cmd.github.io`). Assim a API só aceita chamadas vindas da loja. Vários endereços podem ser separados por vírgula. Sem esse segredo, a API continua aceitando qualquer origem.
 
 Novas contas precisam de senha com pelo menos 8 caracteres. Contas antigas com senha menor continuam entrando normalmente.
+
+## Compra sem cadastro
+
+Clientes sem conta podem finalizar pedidos de **retirada na loja** informando só nome e WhatsApp. Para envio, o site pede que a pessoa entre ou crie a conta, porque o endereço é necessário. Cupons de uso único por conta (como o SUSTO10) também exigem login. Para evitar reservas falsas de estoque, cada WhatsApp pode fazer até 3 pedidos sem cadastro por dia, e a loja aceita no máximo 15 pedidos sem cadastro por hora. Os pedidos ficam na tabela `orders` com `guest_name` e `guest_phone` preenchidos.
 
 ## Painel administrativo
 

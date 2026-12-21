@@ -55,6 +55,9 @@ async function initializeDatabase() {
     );
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0;
+    ALTER TABLE orders ALTER COLUMN user_id DROP NOT NULL;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_name TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_phone TEXT;
     CREATE TABLE IF NOT EXISTS order_items (
       id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES orders(id),
       product_id TEXT NOT NULL, product_name TEXT NOT NULL, quantity INTEGER NOT NULL, unit_price NUMERIC(10, 2) NOT NULL
@@ -269,7 +272,7 @@ app.get("/api/orders", auth, async (request, response, next) => {
   try {
     const orders = (await database.query("SELECT id, delivery, total, TO_CHAR(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS date FROM orders WHERE user_id = $1 ORDER BY id DESC", [request.user.id])).rows;
     const items = orders.length ? (await database.query("SELECT order_id, product_name AS name, quantity FROM order_items WHERE order_id = ANY($1::bigint[])", [orders.map((order) => order.id)])).rows : [];
-    response.json(orders.map((order) => ({ ...order, items: items.filter((item) => String(item.order_id) === String(order.id)) })));
+    response.json(orders.map((order) => ({ ...order, total: Number(order.total), items: items.filter((item) => String(item.order_id) === String(order.id)) })));
   } catch (error) { next(error); }
 });
 app.get("/api/coupons/:code", optionalAuth, async (request, response, next) => {
@@ -289,13 +292,22 @@ app.get("/api/coupons/:code", optionalAuth, async (request, response, next) => {
     response.json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: coupon.single_use });
   } catch (error) { next(error); }
 });
-app.post("/api/orders", auth, async (request, response) => {
+// Cria o pedido para um cliente com conta (user) ou sem cadastro (guest: { name, phone }, só retirada).
+// Mesmas regras de supabase/migrations/009_guest_checkout.sql.
+async function placeOrder(request, response, user, guest) {
   const { delivery, items } = request.body;
   const couponCode = typeof request.body.couponCode === "string" ? request.body.couponCode.trim().toUpperCase() : "";
   if (!["pickup", "shipping"].includes(delivery) || !Array.isArray(items) || items.length === 0) return response.status(400).json({ error: "Pedido inválido." });
   const client = await database.connect();
   try {
     await client.query("BEGIN");
+    if (guest) {
+      if (guest.name.length < 3 || guest.name.length > 80) throw new Error("Informe seu nome.");
+      if (guest.phone.length < 10 || guest.phone.length > 13) throw new Error("Informe um WhatsApp válido com DDD.");
+      if (delivery !== "pickup") throw new Error("Para envio, entre ou crie sua conta para informarmos o endereço.");
+      const recent = await client.query("SELECT COUNT(*)::int AS total FROM orders WHERE user_id IS NULL AND guest_phone = $1 AND created_at > NOW() - INTERVAL '1 day'", [guest.phone]);
+      if (recent.rows[0].total >= 3) throw new Error("Você já fez 3 pedidos sem cadastro hoje. Fale com a gente pelo WhatsApp.");
+    }
     const normalizedItems = [];
     let total = 0;
     for (const item of items) {
@@ -319,19 +331,20 @@ app.post("/api/orders", auth, async (request, response) => {
       if (!coupon) throw new Error("Cupom inválido.");
       if (!coupon.started || !coupon.active || !coupon.unexpired) throw new Error("Este cupom expirou ou ainda não está disponível.");
       couponSingleUse = coupon.single_use;
+      if (coupon.single_use && !user) throw new Error("Este cupom é de uso único por conta. Entre ou crie sua conta para usá-lo.");
       if (coupon.single_use) {
-        const redemption = await client.query("SELECT 1 FROM coupon_redemptions WHERE coupon_code = $1 AND user_id = $2", [couponCode, request.user.id]);
+        const redemption = await client.query("SELECT 1 FROM coupon_redemptions WHERE coupon_code = $1 AND user_id = $2", [couponCode, user.id]);
         if (redemption.rowCount) throw new Error("Este cupom já foi utilizado nesta conta.");
       }
       const discountResult = await client.query("SELECT ROUND($1::numeric * $2::numeric, 2)::float8 AS discount", [total, coupon.percent_off]);
       discount = discountResult.rows[0].discount;
     }
     const order = await client.query(
-      "INSERT INTO orders (user_id, delivery, total, coupon_code, discount_amount) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-      [request.user.id, delivery, total - discount, couponCode || null, discount]
+      "INSERT INTO orders (user_id, delivery, total, coupon_code, discount_amount, guest_name, guest_phone) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+      [user ? user.id : null, delivery, total - discount, couponCode || null, discount, guest ? guest.name : null, guest ? guest.phone : null]
     );
     if (couponCode && couponSingleUse) {
-      await client.query("INSERT INTO coupon_redemptions (coupon_code, user_id, order_id) VALUES ($1, $2, $3)", [couponCode, request.user.id, order.rows[0].id]);
+      await client.query("INSERT INTO coupon_redemptions (coupon_code, user_id, order_id) VALUES ($1, $2, $3)", [couponCode, user.id, order.rows[0].id]);
     }
     for (const item of normalizedItems) {
       await client.query("INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)", [order.rows[0].id, item.id, item.name, item.quantity, item.price]);
@@ -343,6 +356,12 @@ app.post("/api/orders", auth, async (request, response) => {
     await client.query("ROLLBACK");
     response.status(400).json({ error: error.message });
   } finally { client.release(); }
+}
+app.post("/api/orders", auth, (request, response) => placeOrder(request, response, request.user, null));
+app.post("/api/orders/guest", (request, response) => {
+  request.body.delivery = "pickup";
+  const guest = { name: String(request.body.name || "").trim().slice(0, 80), phone: String(request.body.phone || "").replace(/\D/g, "").slice(0, 13) };
+  return placeOrder(request, response, null, guest);
 });
 
 app.use((error, request, response, next) => { console.error(error); response.status(500).json({ error: "Erro interno do servidor." }); });
