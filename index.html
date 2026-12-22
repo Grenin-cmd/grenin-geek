@@ -165,6 +165,27 @@
   </div>
 </section>
 
+<section class="card-request-cta" id="encomendas">
+  <div class="wrap">
+    <div class="card-request-panel">
+      <div>
+        <span class="modal-kicker">Encomendas</span>
+        <h2>Não achou a carta que procura?</h2>
+        <p>Diga qual carta, booster ou mangá você quer. A gente procura com nossos fornecedores e te chama no WhatsApp quando encontrar.</p>
+      </div>
+      <button id="openCardRequest" class="btn-primary" type="button">Procurar uma carta</button>
+    </div>
+  </div>
+</section>
+
+<section class="events-section is-hidden" id="eventos" aria-labelledby="eventsTitle">
+  <div class="wrap">
+    <h2 id="eventsTitle">Próximos eventos na loja</h2>
+    <p class="section-intro">Torneios e encontros de Pokémon TCG em Cláudio/MG. Chame no WhatsApp para garantir sua vaga.</p>
+    <div id="eventsList" class="events-list"></div>
+  </div>
+</section>
+
 <section class="about" id="sobre">
   <div class="wrap">
     <div class="about-panel">
@@ -184,6 +205,13 @@
         <img src="assets/loja.jpg" alt="Mesa de jogo de Pokémon TCG na Grenin Geek Store" loading="lazy" width="675" height="900">
       </div>
     </div>
+  </div>
+</section>
+
+<section class="testimonials-section is-hidden" id="depoimentos" aria-labelledby="testimonialsTitle">
+  <div class="wrap">
+    <h2 id="testimonialsTitle">O que dizem nossos clientes</h2>
+    <div id="testimonialsList" class="testimonials-list"></div>
   </div>
 </section>
 
@@ -336,6 +364,7 @@
   </div>
 
   <div id="cartItems"></div>
+  <div id="cartSuggestions" class="cart-suggestions is-hidden" aria-label="Sugestões para o seu carrinho"></div>
 
   <div class="cart-footer">
     <div class="cart-coupon">
@@ -343,6 +372,7 @@
       <button id="applyCoupon" type="button">Aplicar</button>
     </div>
     <p id="couponMessage" class="coupon-message"></p>
+    <p id="couponHint" class="coupon-hint is-hidden"></p>
 
     <div class="cart-subtotal">
       <span>Subtotal</span>
@@ -366,6 +396,41 @@
 <div id="lightbox" class="lightbox">
   <button id="lightboxClose" class="lightbox-close" aria-label="Fechar imagem ampliada">✕</button>
   <img id="lightboxImg" src="" alt="">
+</div>
+
+<div id="cardRequestModal" class="modal-backdrop" aria-hidden="true">
+  <section class="modal-panel alert-panel" role="dialog" aria-modal="true" aria-labelledby="cardRequestTitle">
+    <button class="modal-close" data-close-modal="cardRequestModal" type="button" aria-label="Fechar">✕</button>
+    <div class="modal-heading">
+      <span class="modal-kicker">Encomendas</span>
+      <h2 id="cardRequestTitle">Procuro uma carta</h2>
+    </div>
+    <form id="cardRequestForm" class="modal-form">
+      <label>O que você procura?<input name="card" required maxlength="200" placeholder="Ex: Charizard ex 199/165, Pokémon 151"></label>
+      <label>Detalhes <span>(opcional)</span><textarea name="details" rows="2" maxlength="300" placeholder="Idioma, conservação, quanto pretende pagar..."></textarea></label>
+      <label>Seu nome<input name="name" required maxlength="80" autocomplete="name"></label>
+      <label>WhatsApp com DDD<input name="phone" required inputmode="tel" placeholder="(37) 99999-9999" autocomplete="tel"></label>
+      <p id="cardRequestMessage" class="form-message"></p>
+      <button class="modal-primary" type="submit">Enviar pedido</button>
+    </form>
+  </section>
+</div>
+
+<div id="alertModal" class="modal-backdrop" aria-hidden="true">
+  <section class="modal-panel alert-panel" role="dialog" aria-modal="true" aria-labelledby="alertTitle">
+    <button class="modal-close" data-close-modal="alertModal" type="button" aria-label="Fechar">✕</button>
+    <div class="modal-heading">
+      <span class="modal-kicker">Produto esgotado</span>
+      <h2 id="alertTitle">Avise-me quando chegar</h2>
+    </div>
+    <form id="alertForm" class="modal-form">
+      <p class="guest-intro">Deixe seu nome e WhatsApp. Assim que <strong id="alertProductName"></strong> voltar ao estoque, a gente te chama.</p>
+      <label>Seu nome<input name="name" required maxlength="80" autocomplete="name"></label>
+      <label>WhatsApp com DDD<input name="phone" required inputmode="tel" placeholder="(37) 99999-9999" autocomplete="tel"></label>
+      <p id="alertMessage" class="form-message"></p>
+      <button class="modal-primary" type="submit">Quero ser avisado</button>
+    </form>
+  </section>
 </div>
 
 <!-- Conta, autenticação e checkout ficam no navegador nesta versão estática. -->
@@ -430,6 +495,29 @@
       <div class="account-summary" id="accountSummary"></div>
       <p id="accountMessage" class="form-message"></p>
       <button id="changePasswordButton" class="link-button" type="button">Alterar senha</button>
+      <div id="firstOrderBanner" class="first-order-banner is-hidden">🎁 <span>Primeira compra? Use o cupom <strong>PRIMEIRACOMPRA</strong> no carrinho e ganhe 5% de desconto.</span></div>
+      <section id="pointsBox" class="points-box is-hidden" aria-labelledby="pointsTitle">
+        <div class="points-head">
+          <h3 id="pointsTitle">⭐ Seus pontos</h3>
+          <strong id="pointsValue">0</strong>
+        </div>
+        <div class="points-bar" role="progressbar" aria-labelledby="pointsTitle" aria-valuemin="0" aria-valuemax="200"><span id="pointsBarFill"></span></div>
+        <p id="pointsHint" class="points-hint"></p>
+        <button id="redeemPointsButton" class="modal-primary" type="button" disabled>Trocar 200 pontos por cupom</button>
+        <div id="pointsCoupons" class="points-coupons"></div>
+        <p id="pointsMessage" class="form-message"></p>
+      </section>
+      <section id="testimonialBox" class="testimonial-box is-hidden" aria-labelledby="testimonialBoxTitle">
+        <h3 id="testimonialBoxTitle">Conte como foi sua experiência</h3>
+        <form id="testimonialForm" class="modal-form">
+          <div class="star-rating" role="radiogroup" aria-label="Nota">
+            <label><input type="radio" name="rating" value="1"><span aria-hidden="true">★</span><span class="sr-only">1 estrela</span></label><label><input type="radio" name="rating" value="2"><span aria-hidden="true">★</span><span class="sr-only">2 estrelas</span></label><label><input type="radio" name="rating" value="3"><span aria-hidden="true">★</span><span class="sr-only">3 estrelas</span></label><label><input type="radio" name="rating" value="4"><span aria-hidden="true">★</span><span class="sr-only">4 estrelas</span></label><label><input type="radio" name="rating" value="5" checked><span aria-hidden="true">★</span><span class="sr-only">5 estrelas</span></label>
+          </div>
+          <textarea name="text" rows="3" maxlength="400" required placeholder="O que você achou da loja e do atendimento?"></textarea>
+          <p id="testimonialMessage" class="form-message"></p>
+          <button class="modal-secondary" type="submit">Enviar depoimento</button>
+        </form>
+      </section>
       <h3>Histórico de compras</h3>
       <div id="orderHistory" class="order-history"></div>
       <section id="adminPanel" class="admin-panel is-hidden">
@@ -439,12 +527,25 @@
           <span class="admin-access">Acesso restrito</span>
         </div>
         <div class="admin-tabs" role="tablist" aria-label="Seções administrativas">
-          <button class="admin-tab active" type="button" data-admin-tab="products" aria-selected="true">Produtos</button>
+          <button class="admin-tab active" type="button" data-admin-tab="orders" aria-selected="true">Pedidos <span id="ordersBadge" class="admin-tab-badge is-hidden"></span></button>
+          <button class="admin-tab" type="button" data-admin-tab="products" aria-selected="false">Produtos</button>
           <button class="admin-tab" type="button" data-admin-tab="coupons" aria-selected="false">Cupons e estoque</button>
           <button class="admin-tab" type="button" data-admin-tab="customers" aria-selected="false">Clientes</button>
+          <button class="admin-tab" type="button" data-admin-tab="alerts" aria-selected="false">Avisos <span id="alertsBadge" class="admin-tab-badge is-hidden"></span></button>
+          <button class="admin-tab" type="button" data-admin-tab="site" aria-selected="false">Site <span id="siteBadge" class="admin-tab-badge is-hidden"></span></button>
+          <button class="admin-tab" type="button" data-admin-tab="report" aria-selected="false">Relatório</button>
         </div>
         <p id="adminMessage" class="form-message"></p>
-        <div id="adminProductsView" data-admin-view="products">
+        <div id="adminOrdersView" data-admin-view="orders">
+          <div class="admin-section-heading"><h4>Pedidos</h4><span>ACOMPANHAMENTO</span></div>
+          <p class="admin-help">Mude o status e o cliente vê na conta dele. Cancelar devolve os produtos ao estoque.</p>
+          <div class="admin-coupon-filters" role="tablist" aria-label="Filtrar pedidos">
+            <button class="admin-filter active" type="button" data-order-filter="open">Em aberto</button>
+            <button class="admin-filter" type="button" data-order-filter="all">Todos</button>
+          </div>
+          <div id="adminOrders" class="admin-orders"></div>
+        </div>
+        <div id="adminProductsView" data-admin-view="products" class="is-hidden">
           <div class="admin-section-heading"><h4>Novo produto</h4><span>CADASTRO</span></div>
           <form id="newProductForm" class="admin-form">
           <input name="id" required placeholder="ID único (ex: carta-pokemon-01)">
@@ -459,7 +560,12 @@
           </select>
           <input name="price" type="number" min="0" step="0.01" required placeholder="Preço">
           <input name="stock" type="number" min="0" step="1" required placeholder="Estoque">
-          <input name="image" placeholder="Caminho da imagem (opcional)">
+          <div class="admin-image-field field-wide" data-image-field>
+            <input name="image" placeholder="Foto: envie pelo botão ou cole um link">
+            <label class="admin-upload-button">📷 Enviar foto<input type="file" accept="image/*" data-image-upload hidden></label>
+            <img class="admin-image-preview is-hidden" alt="">
+            <small class="admin-upload-status" aria-live="polite"></small>
+          </div>
           <input name="desc" class="field-wide" placeholder="Descrição (opcional)">
           <label id="newCardConditionField" class="admin-condition-field field-wide is-hidden">
             Conservação da carta
@@ -508,6 +614,44 @@
             <button class="modal-primary" type="submit">Buscar</button>
           </form>
           <div id="customerResult"></div>
+        </div>
+        <div id="adminAlertsView" data-admin-view="alerts" class="is-hidden">
+          <div class="admin-section-heading"><h4>Me avise quando chegar</h4><span>AVISOS</span></div>
+          <p class="admin-help">Clientes que pediram aviso de produtos esgotados. Quando o produto voltar ao estoque, clique em <strong>Avisar no WhatsApp</strong>.</p>
+          <div id="adminAlerts" class="admin-alerts"></div>
+          <div class="admin-section-heading"><h4>Procuram uma carta</h4><span>ENCOMENDAS</span></div>
+          <div class="admin-coupon-filters" role="tablist" aria-label="Filtrar encomendas">
+            <button class="admin-filter active" type="button" data-request-filter="aberto">Em aberto</button>
+            <button class="admin-filter" type="button" data-request-filter="encontrado">Encontradas</button>
+            <button class="admin-filter" type="button" data-request-filter="arquivado">Arquivadas</button>
+          </div>
+          <div id="adminCardRequests" class="admin-alerts"></div>
+        </div>
+        <div id="adminSiteView" data-admin-view="site" class="is-hidden">
+          <div class="admin-section-heading"><h4>Depoimentos</h4><span>PÁGINA INICIAL</span></div>
+          <p class="admin-help">Copie avaliações reais (Google, Instagram, WhatsApp) com a permissão do cliente. Depoimentos enviados pelos clientes pelo site aparecem aqui para você aprovar.</p>
+          <form id="newTestimonialForm" class="admin-content-form">
+            <label>Nome do cliente<input name="name" required maxlength="60" placeholder="Ex: Lucas M."></label>
+            <label>Nota<select name="rating"><option value="5">★★★★★</option><option value="4">★★★★</option><option value="3">★★★</option></select></label>
+            <label class="field-wide">Depoimento<textarea name="text" required maxlength="400" rows="2"></textarea></label>
+            <button class="modal-primary" type="submit">Adicionar depoimento</button>
+          </form>
+          <div id="adminTestimonials" class="admin-alerts"></div>
+          <div class="admin-section-heading"><h4>Eventos e torneios</h4><span>PÁGINA INICIAL</span></div>
+          <form id="newEventForm" class="admin-content-form">
+            <label class="field-wide">Nome do evento<input name="title" required maxlength="100" placeholder="Ex: Torneio Pokémon TCG Standard"></label>
+            <label>Data e hora<input name="startsAt" type="datetime-local" required></label>
+            <label>Inscrição (R$)<input name="price" type="number" min="0" step="0.01" placeholder="Vazio = grátis"></label>
+            <label>Vagas<input name="spots" type="number" min="1" step="1" placeholder="Opcional"></label>
+            <label class="field-wide">Descrição<textarea name="description" maxlength="500" rows="2" placeholder="Formato, premiação, o que levar..."></textarea></label>
+            <button class="modal-primary" type="submit">Adicionar evento</button>
+          </form>
+          <div id="adminEvents" class="admin-alerts"></div>
+        </div>
+        <div id="adminReportView" data-admin-view="report" class="is-hidden">
+          <div class="admin-section-heading"><h4>Relatório do mês</h4><span>VENDAS</span></div>
+          <label class="admin-report-month">Mês <input id="reportMonth" type="month"></label>
+          <div id="adminReport"></div>
         </div>
       </section>
       </div>
