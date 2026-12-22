@@ -90,7 +90,30 @@ async function initializeDatabase() {
       name TEXT NOT NULL, phone TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), notified_at TIMESTAMPTZ
     );
     CREATE UNIQUE INDEX IF NOT EXISTS stock_alerts_pending_unique ON stock_alerts (product_id, phone) WHERE notified_at IS NULL;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS first_order_only BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS owner_user_id BIGINT REFERENCES users(id);
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_discount NUMERIC(10, 2);
+    CREATE TABLE IF NOT EXISTS point_redemptions (
+      id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), points INTEGER NOT NULL,
+      coupon_code TEXT NOT NULL REFERENCES coupons(code), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS testimonials (
+      id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, rating SMALLINT NOT NULL DEFAULT 5,
+      user_id BIGINT REFERENCES users(id), active BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS events (
+      id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, starts_at TIMESTAMPTZ NOT NULL, description TEXT NOT NULL DEFAULT '',
+      price NUMERIC(10, 2), spots INTEGER, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS card_requests (
+      id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, card TEXT NOT NULL, details TEXT NOT NULL DEFAULT '',
+      user_id BIGINT REFERENCES users(id), status TEXT NOT NULL DEFAULT 'aberto', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS site_visits (
+      day DATE NOT NULL, source TEXT NOT NULL, page TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, source, page)
+    );
   `);
+  await database.query("INSERT INTO coupons (code, percent_off, description, single_use, starts_at, expires_at, first_order_only) VALUES ('PRIMEIRACOMPRA', 0.05, '5% de desconto na primeira compra da conta.', TRUE, NOW(), NULL, TRUE) ON CONFLICT (code) DO NOTHING");
   await database.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS is_preorder BOOLEAN NOT NULL DEFAULT FALSE");
   await database.query("UPDATE coupons SET percent_off = 0.10, description = '10% de desconto, uso único por conta, sem data de validade.', single_use = TRUE, starts_at = NOW(), expires_at = NULL WHERE code = 'SUSTO10'");
   await database.query("INSERT INTO coupons (code, percent_off, description, single_use, starts_at, expires_at) VALUES ('SUSTO10', 0.10, '10% de desconto, uso único por conta, sem data de validade.', TRUE, NOW(), NULL) ON CONFLICT (code) DO NOTHING");
@@ -339,7 +362,7 @@ app.get("/api/orders", auth, async (request, response, next) => {
 app.get("/api/coupons/:code", optionalAuth, async (request, response, next) => {
   try {
     const result = await database.query(`
-      SELECT c.code, c.percent_off, c.description, c.single_use, c.starts_at <= NOW() AS started, c.active,
+      SELECT c.code, c.percent_off, c.description, c.single_use, c.first_order_only, c.owner_user_id, c.max_discount, c.starts_at <= NOW() AS started, c.active,
         (c.expires_at IS NULL OR c.expires_at > NOW()) AS unexpired
       FROM coupons c WHERE c.code = $1
     `, [request.params.code.trim().toUpperCase()]);
@@ -350,7 +373,13 @@ app.get("/api/coupons/:code", optionalAuth, async (request, response, next) => {
       const redemption = await database.query("SELECT 1 FROM coupon_redemptions WHERE coupon_code = $1 AND user_id = $2", [coupon.code, request.user.id]);
       if (redemption.rowCount) return response.status(409).json({ error: "Este cupom já foi utilizado nesta conta." });
     }
-    response.json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: coupon.single_use });
+    if (coupon.owner_user_id && request.user && String(coupon.owner_user_id) !== String(request.user.id)) return response.status(403).json({ error: "Este cupom pertence a outra conta." });
+    if (coupon.first_order_only && request.user) {
+      const previous = await database.query("SELECT 1 FROM orders WHERE user_id = $1 AND status <> 'cancelado' LIMIT 1", [request.user.id]);
+      if (previous.rowCount) return response.status(409).json({ error: "Este cupom vale só para a primeira compra da conta." });
+    }
+    const requiresAccount = coupon.single_use || coupon.first_order_only || Boolean(coupon.owner_user_id);
+    response.json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: requiresAccount, maxDiscount: coupon.max_discount === null ? null : Number(coupon.max_discount) });
   } catch (error) { next(error); }
 });
 // Cria o pedido para um cliente com conta (user) ou sem cadastro (guest: { name, phone }, só retirada).
@@ -384,7 +413,7 @@ async function placeOrder(request, response, user, guest) {
     let couponSingleUse = false;
     if (couponCode) {
       const result = await client.query(`
-        SELECT percent_off, single_use, starts_at <= NOW() AS started, active,
+        SELECT percent_off, single_use, first_order_only, owner_user_id, max_discount, starts_at <= NOW() AS started, active,
           (expires_at IS NULL OR expires_at > NOW()) AS unexpired
         FROM coupons WHERE code = $1 FOR UPDATE
       `, [couponCode]);
@@ -392,13 +421,19 @@ async function placeOrder(request, response, user, guest) {
       if (!coupon) throw new Error("Cupom inválido.");
       if (!coupon.started || !coupon.active || !coupon.unexpired) throw new Error("Este cupom expirou ou ainda não está disponível.");
       couponSingleUse = coupon.single_use;
-      if (coupon.single_use && !user) throw new Error("Este cupom é de uso único por conta. Entre ou crie sua conta para usá-lo.");
+      if ((coupon.single_use || coupon.first_order_only || coupon.owner_user_id) && !user) throw new Error("Este cupom é exclusivo para quem tem conta. Entre ou crie sua conta para usá-lo.");
+      if (coupon.owner_user_id && String(coupon.owner_user_id) !== String(user.id)) throw new Error("Este cupom pertence a outra conta.");
+      if (coupon.first_order_only) {
+        const previous = await client.query("SELECT 1 FROM orders WHERE user_id = $1 AND status <> 'cancelado' LIMIT 1", [user.id]);
+        if (previous.rowCount) throw new Error("Este cupom vale só para a primeira compra da conta.");
+      }
       if (coupon.single_use) {
         const redemption = await client.query("SELECT 1 FROM coupon_redemptions WHERE coupon_code = $1 AND user_id = $2", [couponCode, user.id]);
         if (redemption.rowCount) throw new Error("Este cupom já foi utilizado nesta conta.");
       }
       const discountResult = await client.query("SELECT ROUND($1::numeric * $2::numeric, 2)::float8 AS discount", [total, coupon.percent_off]);
       discount = discountResult.rows[0].discount;
+      if (coupon.max_discount !== null) discount = Math.min(discount, Number(coupon.max_discount));
     }
     const order = await client.query(
       "INSERT INTO orders (user_id, delivery, total, coupon_code, discount_amount, guest_name, guest_phone) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
@@ -501,6 +536,212 @@ app.post("/api/admin/images", adminAuth, async (request, response, next) => {
     const fileName = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${extension}`;
     await fs.promises.writeFile(path.join(folder, fileName), bytes);
     response.status(201).json({ url: `uploads/produtos/${fileName}` });
+  } catch (error) { next(error); }
+});
+
+// ---------- Fase 2: conteúdo, visitas, pontos, depoimentos, eventos, encomendas e relatório ----------
+const cleanText = (value, max) => String(value ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+const VISIT_SOURCES = ["google", "instagram", "facebook", "whatsapp", "direto"];
+const VISIT_PAGES = ["inicio", "produto", "categoria"];
+const CARD_REQUEST_STATUSES = ["aberto", "encontrado", "arquivado"];
+const POINTS_FOR_COUPON = 200;
+const pointsOf = async (client, userId) => Number((await client.query(`SELECT GREATEST(0,
+    COALESCE((SELECT SUM(FLOOR(total))::int FROM orders WHERE user_id = $1 AND status = 'entregue'), 0)
+    - COALESCE((SELECT SUM(points)::int FROM point_redemptions WHERE user_id = $1), 0)) AS points`, [userId])).rows[0].points);
+
+app.get("/api/content", async (request, response, next) => {
+  try {
+    const testimonials = (await database.query("SELECT id, name, text, rating, created_at FROM testimonials WHERE active ORDER BY created_at DESC LIMIT 12")).rows;
+    const events = (await database.query("SELECT id, title, starts_at, description, price, spots FROM events WHERE active AND starts_at >= NOW() - INTERVAL '6 hours' ORDER BY starts_at LIMIT 6")).rows;
+    response.json({ testimonials, events: events.map((event) => ({ ...event, price: event.price === null ? null : Number(event.price) })) });
+  } catch (error) { next(error); }
+});
+app.post("/api/visit", async (request, response, next) => {
+  try {
+    const source = VISIT_SOURCES.includes(request.body.source) ? request.body.source : "outros";
+    const page = VISIT_PAGES.includes(request.body.page) ? request.body.page : "outra";
+    await database.query(`INSERT INTO site_visits (day, source, page, visits) VALUES ((NOW() AT TIME ZONE 'America/Sao_Paulo')::date, $1, $2, 1)
+      ON CONFLICT (day, source, page) DO UPDATE SET visits = site_visits.visits + 1`, [source, page]);
+    response.json({ success: true });
+  } catch (error) { next(error); }
+});
+app.post("/api/card-requests", optionalAuth, async (request, response, next) => {
+  try {
+    const name = cleanText(request.body.name, 80);
+    const phone = String(request.body.phone || "").replace(/\D/g, "").slice(0, 13);
+    const card = cleanText(request.body.card, 200);
+    const details = cleanText(request.body.details, 300);
+    if (name.length < 2) return response.status(400).json({ error: "Digite seu nome." });
+    if (phone.length < 10) return response.status(400).json({ error: "Digite um WhatsApp com DDD." });
+    if (card.length < 2) return response.status(400).json({ error: "Diga qual carta ou produto você procura." });
+    const counts = (await database.query("SELECT COUNT(*) FILTER (WHERE phone = $1 AND created_at > NOW() - INTERVAL '1 day') AS phone_count, COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour') AS hour_count FROM card_requests", [phone])).rows[0];
+    if (Number(counts.phone_count) >= 5 || Number(counts.hour_count) >= 40) return response.status(429).json({ error: "Muitos pedidos agora. Tente de novo mais tarde ou fale com a gente pelo WhatsApp." });
+    await database.query("INSERT INTO card_requests (name, phone, card, details, user_id) VALUES ($1, $2, $3, $4, $5)", [name, phone, card, details, request.user?.id || null]);
+    response.status(201).json({ success: true });
+  } catch (error) { next(error); }
+});
+app.get("/api/me/points", auth, async (request, response, next) => {
+  try {
+    const points = await pointsOf(database, request.user.id);
+    const coupons = (await database.query(`SELECT c.code, c.description, c.expires_at FROM coupons c
+      WHERE c.owner_user_id = $1 AND c.active AND (c.expires_at IS NULL OR c.expires_at > NOW())
+        AND NOT EXISTS (SELECT 1 FROM coupon_redemptions r WHERE r.coupon_code = c.code AND r.user_id = $1) ORDER BY c.expires_at`, [request.user.id])).rows;
+    response.json({ points, cost: POINTS_FOR_COUPON, coupons });
+  } catch (error) { next(error); }
+});
+app.post("/api/me/points/redeem", auth, async (request, response) => {
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [request.user.id]);
+    if (await pointsOf(client, request.user.id) < POINTS_FOR_COUPON) throw new Error("Você ainda não tem 200 pontos.");
+    const code = "PONTOS-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+    await client.query("INSERT INTO coupons (code, percent_off, description, single_use, active, starts_at, expires_at, owner_user_id, max_discount) VALUES ($1, 0.10, 'Troca de 200 pontos: 10% de desconto (até R$ 10).', TRUE, TRUE, NOW(), NOW() + INTERVAL '90 days', $2, 10)", [code, request.user.id]);
+    await client.query("INSERT INTO point_redemptions (user_id, points, coupon_code) VALUES ($1, $2, $3)", [request.user.id, POINTS_FOR_COUPON, code]);
+    await client.query("COMMIT");
+    response.status(201).json({ code });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    response.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+app.post("/api/me/testimonial", auth, async (request, response, next) => {
+  try {
+    const text = cleanText(request.body.text, 400);
+    const rating = Math.min(5, Math.max(1, Math.round(Number(request.body.rating) || 5)));
+    if (text.length < 10) return response.status(400).json({ error: "Escreva pelo menos uma frase (10 letras)." });
+    const delivered = (await database.query("SELECT 1 FROM orders WHERE user_id = $1 AND status = 'entregue' LIMIT 1", [request.user.id])).rowCount;
+    if (!delivered) return response.status(403).json({ error: "Você pode deixar um depoimento depois que um pedido for entregue." });
+    const existing = (await database.query("SELECT 1 FROM testimonials WHERE user_id = $1", [request.user.id])).rowCount;
+    if (existing) return response.status(409).json({ error: "Você já enviou seu depoimento. Obrigado! 💛" });
+    const parts = String(request.user.name).trim().split(/\s+/);
+    const name = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0];
+    await database.query("INSERT INTO testimonials (name, text, rating, user_id, active) VALUES ($1, $2, $3, $4, FALSE)", [name, text, rating, request.user.id]);
+    response.status(201).json({ success: true });
+  } catch (error) { next(error); }
+});
+app.get("/api/admin/card-requests", adminAuth, async (request, response, next) => {
+  try {
+    const status = CARD_REQUEST_STATUSES.includes(request.query.status) ? request.query.status : (request.query.status ? null : "aberto");
+    const rows = (await database.query(`SELECT id, name, phone, card, details, status, created_at, user_id FROM card_requests ${status ? "WHERE status = $1" : ""} ORDER BY created_at DESC LIMIT 200`, status ? [status] : [])).rows;
+    response.json(rows);
+  } catch (error) { next(error); }
+});
+app.patch("/api/admin/card-requests/:id", adminAuth, async (request, response, next) => {
+  try {
+    if (!CARD_REQUEST_STATUSES.includes(request.body.status)) return response.status(400).json({ error: "Status inválido." });
+    await database.query("UPDATE card_requests SET status = $1 WHERE id = $2", [request.body.status, Number(request.params.id) || 0]);
+    response.json({ success: true });
+  } catch (error) { next(error); }
+});
+app.get("/api/admin/testimonials", adminAuth, async (request, response, next) => {
+  try { response.json((await database.query("SELECT id, name, text, rating, active, user_id, created_at FROM testimonials ORDER BY created_at DESC")).rows); } catch (error) { next(error); }
+});
+app.post("/api/admin/testimonials", adminAuth, async (request, response, next) => {
+  try {
+    const name = cleanText(request.body.name, 60);
+    const text = cleanText(request.body.text, 400);
+    const rating = Math.min(5, Math.max(1, Math.round(Number(request.body.rating) || 5)));
+    if (name.length < 2 || text.length < 10) return response.status(400).json({ error: "Informe o nome e o depoimento (pelo menos 10 letras)." });
+    await database.query("INSERT INTO testimonials (name, text, rating, active) VALUES ($1, $2, $3, TRUE)", [name, text, rating]);
+    response.status(201).json({ success: true });
+  } catch (error) { next(error); }
+});
+app.patch("/api/admin/testimonials/:id", adminAuth, async (request, response, next) => {
+  try {
+    if (typeof request.body.active !== "boolean") return response.status(400).json({ error: "Estado inválido." });
+    await database.query("UPDATE testimonials SET active = $1 WHERE id = $2", [request.body.active, Number(request.params.id) || 0]);
+    response.json({ success: true });
+  } catch (error) { next(error); }
+});
+app.delete("/api/admin/testimonials/:id", adminAuth, async (request, response, next) => {
+  try { await database.query("DELETE FROM testimonials WHERE id = $1", [Number(request.params.id) || 0]); response.json({ success: true }); } catch (error) { next(error); }
+});
+app.get("/api/admin/events", adminAuth, async (request, response, next) => {
+  try {
+    const rows = (await database.query("SELECT id, title, starts_at, description, price, spots, active FROM events ORDER BY starts_at DESC LIMIT 100")).rows;
+    response.json(rows.map((event) => ({ ...event, price: event.price === null ? null : Number(event.price) })));
+  } catch (error) { next(error); }
+});
+app.post("/api/admin/events", adminAuth, async (request, response, next) => {
+  try {
+    const body = request.body;
+    const title = cleanText(body.title, 100);
+    const description = String(body.description || "").trim().slice(0, 500);
+    const startsAt = new Date(String(body.startsAt || ""));
+    const price = body.price === "" || body.price === null || body.price === undefined ? null : Number(body.price);
+    const spots = body.spots === "" || body.spots === null || body.spots === undefined ? null : Number(body.spots);
+    if (title.length < 3 || !Number.isFinite(startsAt.getTime()) || (price !== null && (!Number.isFinite(price) || price < 0)) || (spots !== null && (!Number.isInteger(spots) || spots < 1))) return response.status(400).json({ error: "Informe nome, data e hora do evento (valor e vagas são opcionais)." });
+    await database.query("INSERT INTO events (title, description, starts_at, price, spots, active) VALUES ($1, $2, $3, $4, $5, TRUE)", [title, description, startsAt.toISOString(), price, spots]);
+    response.status(201).json({ success: true });
+  } catch (error) { next(error); }
+});
+app.patch("/api/admin/events/:id", adminAuth, async (request, response, next) => {
+  try {
+    if (typeof request.body.active !== "boolean") return response.status(400).json({ error: "Estado inválido." });
+    await database.query("UPDATE events SET active = $1 WHERE id = $2", [request.body.active, Number(request.params.id) || 0]);
+    response.json({ success: true });
+  } catch (error) { next(error); }
+});
+app.delete("/api/admin/events/:id", adminAuth, async (request, response, next) => {
+  try { await database.query("DELETE FROM events WHERE id = $1", [Number(request.params.id) || 0]); response.json({ success: true }); } catch (error) { next(error); }
+});
+
+// Mesmo cálculo do relatório da Edge Function.
+function buildReport(month, orders, visits) {
+  const valid = orders.filter((order) => order.status !== "cancelado");
+  const revenue = valid.reduce((sum, order) => sum + Number(order.total), 0);
+  const discounts = valid.reduce((sum, order) => sum + Number(order.discount_amount || 0), 0);
+  const products = new Map();
+  const customers = new Map();
+  for (const order of valid) {
+    for (const item of order.order_items || []) {
+      const entry = products.get(item.product_id) || { name: item.product_name, quantity: 0, revenue: 0 };
+      entry.quantity += Number(item.quantity);
+      entry.revenue += Number(item.quantity) * Number(item.unit_price);
+      products.set(item.product_id, entry);
+    }
+    const key = order.user_id ? `u${order.user_id}` : `g${order.guest_phone}`;
+    const customer = customers.get(key) || { name: order.users?.name || order.guest_name || "Cliente", orders: 0, total: 0, guest: !order.user_id };
+    customer.orders += 1;
+    customer.total += Number(order.total);
+    customers.set(key, customer);
+  }
+  const bySource = {};
+  let totalVisits = 0;
+  for (const row of visits) {
+    bySource[row.source] = (bySource[row.source] || 0) + Number(row.visits);
+    totalVisits += Number(row.visits);
+  }
+  const round = (value) => Math.round(value * 100) / 100;
+  return {
+    month,
+    orders: valid.length,
+    cancelled: orders.length - valid.length,
+    revenue: round(revenue),
+    discounts: round(discounts),
+    averageTicket: valid.length ? round(revenue / valid.length) : 0,
+    shippingOrders: valid.filter((order) => order.delivery === "shipping").length,
+    guestOrders: valid.filter((order) => !order.user_id).length,
+    topProducts: [...products.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue).slice(0, 5).map((item) => ({ ...item, revenue: round(item.revenue) })),
+    topCustomers: [...customers.values()].sort((a, b) => b.total - a.total).slice(0, 5).map((item) => ({ ...item, total: round(item.total) })),
+    visits: totalVisits,
+    visitsBySource: bySource
+  };
+}
+app.get("/api/admin/report", adminAuth, async (request, response, next) => {
+  try {
+    const month = String(request.query.month || "");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return response.status(400).json({ error: "Mês inválido." });
+    const [year, monthNumber] = month.split("-").map(Number);
+    const start = new Date(Date.UTC(year, monthNumber - 1, 1, 3));
+    const end = new Date(Date.UTC(year, monthNumber, 1, 3));
+    const orders = (await database.query(`SELECT o.id, o.total, o.discount_amount, o.delivery, o.status, o.user_id, o.guest_name, o.guest_phone,
+        CASE WHEN u.id IS NULL THEN NULL ELSE json_build_object('name', u.name) END AS users,
+        COALESCE((SELECT json_agg(json_build_object('product_id', i.product_id, 'product_name', i.product_name, 'quantity', i.quantity, 'unit_price', i.unit_price)) FROM order_items i WHERE i.order_id = o.id), '[]') AS order_items
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.created_at >= $1 AND o.created_at < $2`, [start, end])).rows;
+    const visits = (await database.query("SELECT source, page, visits FROM site_visits WHERE day >= $1::date AND day < $2::date", [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)])).rows;
+    response.json(buildReport(month, orders, visits));
   } catch (error) { next(error); }
 });
 

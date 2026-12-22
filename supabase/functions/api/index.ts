@@ -15,6 +15,18 @@ const TEMP_PASSWORD_HOURS = 24;
 const orderStatuses = new Set(["novo", "separando", "pronto", "enviado", "entregue", "cancelado"]);
 const imageTypes: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+const POINTS_FOR_COUPON = 200;
+const visitSources = new Set(["google", "instagram", "facebook", "whatsapp", "direto"]);
+const visitPages = new Set(["inicio", "produto", "categoria"]);
+const cardRequestStatuses = new Set(["aberto", "encontrado", "arquivado"]);
+const cleanText = (value: unknown, max: number) => String(value ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+// Mês "AAAA-MM" no horário de Brasília (sem horário de verão desde 2019).
+function monthRange(month: string) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const start = new Date(Date.UTC(year, monthNumber - 1, 1, 3));
+  const end = new Date(Date.UTC(year, monthNumber, 1, 3));
+  return { start, end, startDay: start.toISOString().slice(0, 10), endDay: end.toISOString().slice(0, 10) };
+}
 let corsHeaders: Record<string, string> = {};
 function setCors(request: Request) {
   const origin = request.headers.get("Origin") || "";
@@ -85,6 +97,49 @@ function route(request: Request) {
     .replace(/^\/functions\/v1\/api\/?/, "")
     .replace(/^\/api\/?/, "")
     .replace(/^\/?/, "");
+}
+
+type ReportOrder = { total: unknown; discount_amount: unknown; delivery: string; status: string; user_id: unknown; guest_name: string | null; guest_phone: string | null; users: { name: string } | null; order_items: { product_id: string; product_name: string; quantity: number; unit_price: unknown }[] };
+function buildReport(month: string, orders: ReportOrder[], visits: { source: string; page: string; visits: number }[]) {
+  const valid = orders.filter((order) => order.status !== "cancelado");
+  const revenue = valid.reduce((sum, order) => sum + Number(order.total), 0);
+  const discounts = valid.reduce((sum, order) => sum + Number(order.discount_amount || 0), 0);
+  const products = new Map<string, { name: string; quantity: number; revenue: number }>();
+  const customers = new Map<string, { name: string; orders: number; total: number; guest: boolean }>();
+  for (const order of valid) {
+    for (const item of order.order_items || []) {
+      const entry = products.get(item.product_id) || { name: item.product_name, quantity: 0, revenue: 0 };
+      entry.quantity += Number(item.quantity);
+      entry.revenue += Number(item.quantity) * Number(item.unit_price);
+      products.set(item.product_id, entry);
+    }
+    const key = order.user_id ? `u${order.user_id}` : `g${order.guest_phone}`;
+    const customer = customers.get(key) || { name: order.users?.name || order.guest_name || "Cliente", orders: 0, total: 0, guest: !order.user_id };
+    customer.orders += 1;
+    customer.total += Number(order.total);
+    customers.set(key, customer);
+  }
+  const bySource: Record<string, number> = {};
+  let totalVisits = 0;
+  for (const row of visits) {
+    bySource[row.source] = (bySource[row.source] || 0) + Number(row.visits);
+    totalVisits += Number(row.visits);
+  }
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return {
+    month,
+    orders: valid.length,
+    cancelled: orders.length - valid.length,
+    revenue: round(revenue),
+    discounts: round(discounts),
+    averageTicket: valid.length ? round(revenue / valid.length) : 0,
+    shippingOrders: valid.filter((order) => order.delivery === "shipping").length,
+    guestOrders: valid.filter((order) => !order.user_id).length,
+    topProducts: [...products.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue).slice(0, 5).map((item) => ({ ...item, revenue: round(item.revenue) })),
+    topCustomers: [...customers.values()].sort((a, b) => b.total - a.total).slice(0, 5).map((item) => ({ ...item, total: round(item.total) })),
+    visits: totalVisits,
+    visitsBySource: bySource
+  };
 }
 
 Deno.serve(async (request) => {
@@ -166,7 +221,48 @@ Deno.serve(async (request) => {
       return json({ success: true }, 201);
     }
 
+    // Conteúdo da página inicial: depoimentos aprovados e próximos eventos.
+    if (path === "content" && request.method === "GET") {
+      const since = new Date(Date.now() - 6 * 3600000).toISOString();
+      const [{ data: testimonials, error: testimonialError }, { data: events, error: eventError }] = await Promise.all([
+        supabase.from("testimonials").select("id,name,text,rating,created_at").eq("active", true).order("created_at", { ascending: false }).limit(12),
+        supabase.from("events").select("id,title,starts_at,description,price,spots").eq("active", true).gte("starts_at", since).order("starts_at").limit(6)
+      ]);
+      if (testimonialError) throw testimonialError;
+      if (eventError) throw eventError;
+      return json({ testimonials: testimonials || [], events: (events || []).map((event: Record<string, unknown>) => ({ ...event, price: event.price === null ? null : Number(event.price) })) });
+    }
+    // Contador de visitas: só a origem (Google, Instagram...) e o tipo de página.
+    if (path === "visit" && request.method === "POST") {
+      const source = String(body.source || "");
+      const page = String(body.page || "");
+      await supabase.rpc("track_visit", { p_source: visitSources.has(source) ? source : "outros", p_page: visitPages.has(page) ? page : "outra" });
+      return json({ success: true });
+    }
+
     const user = await authenticate(request);
+
+    // "Procuro uma carta": qualquer visitante pode pedir; se estiver logado, liga à conta.
+    if (path === "card-requests" && request.method === "POST") {
+      const name = cleanText(body.name, 80);
+      const phone = String(body.phone || "").replace(/\D/g, "").slice(0, 13);
+      const card = cleanText(body.card, 200);
+      const details = cleanText(body.details, 300);
+      if (name.length < 2) return json({ error: "Digite seu nome." }, 400);
+      if (phone.length < 10) return json({ error: "Digite um WhatsApp com DDD." }, 400);
+      if (card.length < 2) return json({ error: "Diga qual carta ou produto você procura." }, 400);
+      const dayAgo = new Date(Date.now() - 86400000).toISOString();
+      const hourAgo = new Date(Date.now() - 3600000).toISOString();
+      const [{ count: phoneCount }, { count: hourCount }] = await Promise.all([
+        supabase.from("card_requests").select("id", { count: "exact", head: true }).eq("phone", phone).gte("created_at", dayAgo),
+        supabase.from("card_requests").select("id", { count: "exact", head: true }).gte("created_at", hourAgo)
+      ]);
+      if ((phoneCount || 0) >= 5 || (hourCount || 0) >= 40) return json({ error: "Muitos pedidos agora. Tente de novo mais tarde ou fale com a gente pelo WhatsApp." }, 429);
+      const { error } = await supabase.from("card_requests").insert({ name, phone, card, details, user_id: user?.id || null });
+      if (error) throw error;
+      return json({ success: true }, 201);
+    }
+
     if (["me", "orders"].some((item) => path === item || path.startsWith(`${item}/`)) && !user || path.startsWith("admin/") && !user) return json({ error: "Faça login para continuar." }, 401);
     if (path.startsWith("admin/") && user.role !== "admin") return json({ error: "Acesso restrito ao administrador." }, 403);
 
@@ -183,6 +279,47 @@ Deno.serve(async (request) => {
       const currentToken = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") || "";
       await supabase.from("sessions").delete().eq("user_id", user.id).neq("token_hash", await tokenHash(currentToken));
       return json({ user: publicUser(updated) });
+    }
+
+    // Programa de pontos: 1 ponto por real em pedidos entregues.
+    if (path === "me/points" && request.method === "GET") {
+      const [{ data: points, error: pointsError }, { data: coupons, error: couponError }, { data: used, error: usedError }] = await Promise.all([
+        supabase.rpc("customer_points", { p_user_id: user.id }),
+        supabase.from("coupons").select("code,description,expires_at").eq("owner_user_id", user.id).eq("active", true).order("expires_at"),
+        supabase.from("coupon_redemptions").select("coupon_code").eq("user_id", user.id)
+      ]);
+      if (pointsError) throw pointsError;
+      if (couponError) throw couponError;
+      if (usedError) throw usedError;
+      const usedCodes = new Set((used || []).map((row: { coupon_code: string }) => row.coupon_code));
+      const now = Date.now();
+      return json({
+        points: Number(points || 0),
+        cost: POINTS_FOR_COUPON,
+        coupons: (coupons || []).filter((coupon: { code: string; expires_at: string | null }) => !usedCodes.has(coupon.code) && (!coupon.expires_at || new Date(coupon.expires_at).getTime() > now))
+      });
+    }
+    if (path === "me/points/redeem" && request.method === "POST") {
+      const { data: code, error } = await supabase.rpc("redeem_points", { p_user_id: user.id });
+      if (error) return json({ error: error.message }, 400);
+      return json({ code }, 201);
+    }
+    // Depoimento do cliente: precisa de um pedido entregue e fica aguardando aprovação.
+    if (path === "me/testimonial" && request.method === "POST") {
+      const text = cleanText(body.text, 400);
+      const rating = Math.min(5, Math.max(1, Math.round(Number(body.rating) || 5)));
+      if (text.length < 10) return json({ error: "Escreva pelo menos uma frase (10 letras)." }, 400);
+      const [{ count: delivered }, { count: existing }] = await Promise.all([
+        supabase.from("orders").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("status", "entregue"),
+        supabase.from("testimonials").select("id", { count: "exact", head: true }).eq("user_id", user.id)
+      ]);
+      if (!delivered) return json({ error: "Você pode deixar um depoimento depois que um pedido for entregue." }, 403);
+      if (existing) return json({ error: "Você já enviou seu depoimento. Obrigado! 💛" }, 409);
+      const parts = String(user.name).trim().split(/\s+/);
+      const name = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0];
+      const { error } = await supabase.from("testimonials").insert({ name, text, rating, user_id: user.id, active: false });
+      if (error) throw error;
+      return json({ success: true }, 201);
     }
 
     if (path === "admin/users" && request.method === "GET") {
@@ -209,7 +346,7 @@ Deno.serve(async (request) => {
     const couponCode = path.match(/^coupons\/([^/]+)$/)?.[1];
     if (couponCode && request.method === "GET") {
       const normalizedCode = decodeURIComponent(couponCode).trim().toUpperCase();
-      const { data: coupon, error } = await supabase.from("coupons").select("code,percent_off,description,single_use,active,starts_at,expires_at").eq("code", normalizedCode).maybeSingle();
+      const { data: coupon, error } = await supabase.from("coupons").select("code,percent_off,description,single_use,active,starts_at,expires_at,first_order_only,owner_user_id,max_discount").eq("code", normalizedCode).maybeSingle();
       if (error) throw error;
       if (!coupon) return json({ error: "Cupom inválido." }, 404);
       const now = Date.now();
@@ -219,7 +356,13 @@ Deno.serve(async (request) => {
         if (redemptionError) throw redemptionError;
         if (redemption) return json({ error: "Este cupom já foi utilizado nesta conta." }, 409);
       }
-      return json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: coupon.single_use });
+      if (coupon.owner_user_id && user && Number(coupon.owner_user_id) !== Number(user.id)) return json({ error: "Este cupom pertence a outra conta." }, 403);
+      if (coupon.first_order_only && user) {
+        const { count } = await supabase.from("orders").select("id", { count: "exact", head: true }).eq("user_id", user.id).neq("status", "cancelado");
+        if ((count || 0) > 0) return json({ error: "Este cupom vale só para a primeira compra da conta." }, 409);
+      }
+      const requiresAccount = coupon.single_use || coupon.first_order_only || Boolean(coupon.owner_user_id);
+      return json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: requiresAccount, maxDiscount: coupon.max_discount === null ? null : Number(coupon.max_discount) });
     }
     if (path === "orders" && request.method === "GET") {
       const { data: orders, error } = await supabase.from("orders").select("id,delivery,total,status,created_at,order_items(name:product_name,quantity)").eq("user_id", user.id).order("id", { ascending: false });
@@ -337,6 +480,96 @@ Deno.serve(async (request) => {
       if (error) return json({ error: "Não foi possível salvar a foto. Confira se a migration 011 foi executada." }, 500);
       const { data } = supabase.storage.from("product-images").getPublicUrl(fileName);
       return json({ url: data.publicUrl }, 201);
+    }
+
+    // "Procuro uma carta" no painel.
+    if (path === "admin/card-requests" && request.method === "GET") {
+      const status = new URL(request.url).searchParams.get("status") || "aberto";
+      let query = supabase.from("card_requests").select("id,name,phone,card,details,status,created_at,user_id").order("created_at", { ascending: false }).limit(200);
+      if (cardRequestStatuses.has(status)) query = query.eq("status", status);
+      const { data, error } = await query;
+      if (error) throw error;
+      return json(data || []);
+    }
+    const cardRequestId = path.match(/^admin\/card-requests\/(\d+)$/)?.[1];
+    if (cardRequestId && request.method === "PATCH") {
+      const status = String(body.status || "");
+      if (!cardRequestStatuses.has(status)) return json({ error: "Status inválido." }, 400);
+      const { error } = await supabase.from("card_requests").update({ status }).eq("id", Number(cardRequestId));
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    // Depoimentos no painel.
+    if (path === "admin/testimonials" && request.method === "GET") {
+      const { data, error } = await supabase.from("testimonials").select("id,name,text,rating,active,user_id,created_at").order("created_at", { ascending: false });
+      if (error) throw error;
+      return json(data || []);
+    }
+    if (path === "admin/testimonials" && request.method === "POST") {
+      const name = cleanText(body.name, 60);
+      const text = cleanText(body.text, 400);
+      const rating = Math.min(5, Math.max(1, Math.round(Number(body.rating) || 5)));
+      if (name.length < 2 || text.length < 10) return json({ error: "Informe o nome e o depoimento (pelo menos 10 letras)." }, 400);
+      const { error } = await supabase.from("testimonials").insert({ name, text, rating, active: true });
+      if (error) throw error;
+      return json({ success: true }, 201);
+    }
+    const testimonialId = path.match(/^admin\/testimonials\/(\d+)$/)?.[1];
+    if (testimonialId && request.method === "PATCH") {
+      if (typeof body.active !== "boolean") return json({ error: "Estado inválido." }, 400);
+      const { error } = await supabase.from("testimonials").update({ active: body.active }).eq("id", Number(testimonialId));
+      if (error) throw error;
+      return json({ success: true });
+    }
+    if (testimonialId && request.method === "DELETE") {
+      const { error } = await supabase.from("testimonials").delete().eq("id", Number(testimonialId));
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    // Eventos e torneios no painel.
+    if (path === "admin/events" && request.method === "GET") {
+      const { data, error } = await supabase.from("events").select("id,title,starts_at,description,price,spots,active").order("starts_at", { ascending: false }).limit(100);
+      if (error) throw error;
+      return json((data || []).map((event: Record<string, unknown>) => ({ ...event, price: event.price === null ? null : Number(event.price) })));
+    }
+    if (path === "admin/events" && request.method === "POST") {
+      const title = cleanText(body.title, 100);
+      const description = String(body.description || "").trim().slice(0, 500);
+      const startsAt = new Date(String(body.startsAt || ""));
+      const price = body.price === "" || body.price === null || body.price === undefined ? null : Number(body.price);
+      const spots = body.spots === "" || body.spots === null || body.spots === undefined ? null : Number(body.spots);
+      if (title.length < 3 || !Number.isFinite(startsAt.getTime()) || (price !== null && (!Number.isFinite(price) || price < 0)) || (spots !== null && (!Number.isInteger(spots) || spots < 1))) return json({ error: "Informe nome, data e hora do evento (valor e vagas são opcionais)." }, 400);
+      const { error } = await supabase.from("events").insert({ title, description, starts_at: startsAt.toISOString(), price, spots, active: true });
+      if (error) throw error;
+      return json({ success: true }, 201);
+    }
+    const eventId = path.match(/^admin\/events\/(\d+)$/)?.[1];
+    if (eventId && request.method === "PATCH") {
+      if (typeof body.active !== "boolean") return json({ error: "Estado inválido." }, 400);
+      const { error } = await supabase.from("events").update({ active: body.active }).eq("id", Number(eventId));
+      if (error) throw error;
+      return json({ success: true });
+    }
+    if (eventId && request.method === "DELETE") {
+      const { error } = await supabase.from("events").delete().eq("id", Number(eventId));
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    // Relatório do mês: vendas, produtos e clientes que mais compram, e visitas.
+    if (path === "admin/report" && request.method === "GET") {
+      const month = new URL(request.url).searchParams.get("month") || "";
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Mês inválido." }, 400);
+      const range = monthRange(month);
+      const [{ data: orders, error: orderError }, { data: visits, error: visitError }] = await Promise.all([
+        supabase.from("orders").select("id,total,discount_amount,delivery,status,user_id,guest_name,guest_phone,users(name),order_items(product_id,product_name,quantity,unit_price)").gte("created_at", range.start.toISOString()).lt("created_at", range.end.toISOString()).limit(5000),
+        supabase.from("site_visits").select("source,page,visits").gte("day", range.startDay).lt("day", range.endDay)
+      ]);
+      if (orderError) throw orderError;
+      if (visitError) throw visitError;
+      return json(buildReport(month, orders || [], visits || []));
     }
 
     if (path === "admin/products" && request.method === "GET") {

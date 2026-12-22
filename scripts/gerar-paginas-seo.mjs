@@ -86,11 +86,16 @@ function productDescription(product) {
   return `${product.name} por ${brl(product.price)} na ${STORE.name}. ${category}.${desc !== "." ? " " + desc : ""}${condition} Retire na loja em ${STORE.city} ou receba em casa.`;
 }
 
-async function loadProducts() {
-  if (process.env.PRODUCTS_JSON) return JSON.parse(await readFile(process.env.PRODUCTS_JSON, "utf8"));
+async function readApiUrl() {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const apiUrl = process.env.API_URL || html.match(/window\.GRENIN_API_URL\s*=\s*"([^"]+)"/)?.[1];
   if (!apiUrl) throw new Error("Não encontrei window.GRENIN_API_URL no index.html.");
+  return apiUrl.replace(/\/$/, "");
+}
+
+async function loadProducts() {
+  if (process.env.PRODUCTS_JSON) return JSON.parse(await readFile(process.env.PRODUCTS_JSON, "utf8"));
+  const apiUrl = await readApiUrl();
   // Tenta até 4 vezes: falhas passageiras de rede/DNS no GitHub Actions acontecem.
   for (let attempt = 1; ; attempt++) {
     try {
@@ -152,7 +157,12 @@ ${extra}<link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-
 `;
 }
 
-function footer(categoriesWithProducts) {
+// Contador de visitas: uma vez por visita (sessão), só a origem e o tipo de página.
+function visitScript(page) {
+  return `<script>(function(){try{if(sessionStorage.getItem("grenin-visit"))return;sessionStorage.setItem("grenin-visit","1")}catch(e){return}var q=new URLSearchParams(location.search),u=(q.get("utm_source")||"").toLowerCase(),h="";try{h=document.referrer?new URL(document.referrer).hostname:""}catch(e){}var t=u||h,s="outros";if(!t||(h===location.hostname&&!u))s="direto";else if(/google\\./.test(t)||t==="google")s="google";else if(/instagram/.test(t))s="instagram";else if(/facebook|fb\\.|^fb$/.test(t))s="facebook";else if(/whatsapp|wa\\.me/.test(t))s="whatsapp";fetch(${JSON.stringify(API_URL + "/visit")},{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:s,page:${JSON.stringify(page)}}),keepalive:true}).catch(function(){})})();</script>`;
+}
+
+function footer(categoriesWithProducts, page) {
   return `</main>
 <footer>
   <div class="wrap">
@@ -174,6 +184,7 @@ function footer(categoriesWithProducts) {
     <p class="footer-legal">Preços e estoque atualizados diariamente e podem variar. Confirme o pedido pelo WhatsApp. Produtos e imagens de terceiros pertencem aos seus respectivos detentores.</p>
   </div>
 </footer>
+${visitScript(page)}
 </body>
 </html>
 `;
@@ -232,8 +243,12 @@ function productPage(product, all, categoriesWithProducts) {
       seller: { "@type": "Store", name: STORE.name }
     }
   };
-  const related = all.filter((p) => p.id !== product.id && p.category === product.category)
-    .sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0)).slice(0, 4);
+  // "Você também pode gostar": primeiro a mesma categoria (com estoque antes), depois completa
+  // com acessórios para quem joga TCG e outros produtos em estoque.
+  const isTcg = ["pokemon-tcg", "cartas"].includes(product.category);
+  const score = (p) => (p.category === product.category ? 4 : 0) + (isTcg && p.category === "acessorios" ? 3 : 0) + (p.stock > 0 ? 2 : 0);
+  const related = all.filter((p) => p.id !== product.id && (p.category === product.category || p.stock > 0))
+    .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name, "pt-BR")).slice(0, 4);
 
   let mainAction;
   if (product.stock <= 0) {
@@ -274,7 +289,7 @@ function productPage(product, all, categoriesWithProducts) {
     </div>
   </article>
   ${related.length ? `<section class="related">
-    <h2>Mais em ${esc(category.label)}</h2>
+    <h2>Você também pode gostar</h2>
     <div class="mini-grid">
     ${related.map((p) => miniCard(p, "../")).join("\n    ")}
     </div>
@@ -282,7 +297,7 @@ function productPage(product, all, categoriesWithProducts) {
 </div>
 ${jsonLd(productSchema)}
 ${jsonLd(crumbs.schema)}
-` + footer(categoriesWithProducts);
+` + footer(categoriesWithProducts, "produto");
 }
 
 /* ---------- página de categoria ---------- */
@@ -324,10 +339,11 @@ function categoryPage(categoryId, products, categoriesWithProducts) {
 </div>
 ${jsonLd(listSchema)}
 ${jsonLd(crumbs.schema)}
-` + footer(categoriesWithProducts);
+` + footer(categoriesWithProducts, "categoria");
 }
 
 /* ---------- execução ---------- */
+const API_URL = await readApiUrl();
 const raw = await loadProducts();
 if (!Array.isArray(raw) || !raw.length) throw new Error("Nenhum produto recebido; nada foi alterado.");
 const products = raw.map((p) => ({ ...p, price: Number(p.price), stock: Number(p.stock) || 0 })).filter((p) => p.id && p.name);
