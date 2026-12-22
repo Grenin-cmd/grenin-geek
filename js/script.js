@@ -276,10 +276,7 @@ binder.addEventListener("click", (e) => {
   const notifyBtn = e.target.closest("[data-notify-id]");
   if(notifyBtn){
     const product = PRODUCTS_BY_ID[notifyBtn.dataset.notifyId];
-    if(product){
-      const message = `Olá! Gostaria de ser avisado(a) quando o produto ${product.name} estiver disponível novamente.`;
-      window.open(whatsappLink(message), "_blank", "noopener");
-    }
+    if(product) openStockAlert(product);
     return;
   }
   const btn = e.target.closest(".btn-cart");
@@ -416,12 +413,14 @@ async function renderAccount(){
     return;
   }
   orderHistory.innerHTML = orders.length ? orders.slice().reverse().map((order) => `
-    <article class="order-card"><div><strong>Pedido #${order.id}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${escapeHTML(item.name)}`).join(" · ")}</p></article>
+    <article class="order-card"><div><strong>Pedido #${order.id} ${orderStatusBadge(order.status, order.delivery)}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${escapeHTML(item.name)}`).join(" · ")}</p></article>
   `).join("") : `<p class="empty-history">Você ainda não fez nenhuma compra.</p>`;
+  renderCustomerExtras(orders);
   adminPanel.classList.toggle("is-hidden", !user.isAdmin);
   if(user.isAdmin){
-    await renderAdminProducts();
-    if(!adminCouponsView.classList.contains("is-hidden")) await renderAdminCoupons();
+    await renderAdminView(currentAdminView);
+    refreshAdminBadges();
+    startAdminRefresh();
   }
 }
 
@@ -445,7 +444,13 @@ async function renderAdminProducts(){
           <div class="admin-edit-fields">
             <label>Nome<input data-admin-name required value="${escapeHTML(product.name)}"></label>
             <label>Categoria<select data-admin-category>${renderCategoryOptions(product.category)}</select></label>
-            <label>Imagem<input data-admin-image value="${escapeHTML(product.image || "")}" placeholder="URL ou caminho da imagem"></label>
+            <div class="admin-image-field" data-image-field>
+              <span class="admin-image-label">Foto</span>
+              <input data-admin-image value="${escapeHTML(product.image || "")}" placeholder="Envie pelo botão ou cole um link">
+              <label class="admin-upload-button">📷 Trocar foto<input type="file" accept="image/*" data-image-upload hidden></label>
+              <img class="admin-image-preview ${product.image ? "" : "is-hidden"}" src="${escapeHTML(product.image || "")}" alt="">
+              <small class="admin-upload-status" aria-live="polite"></small>
+            </div>
             <label class="field-wide">Descrição<textarea data-admin-desc rows="3">${escapeHTML(product.desc || "")}</textarea></label>
             <label class="admin-active-toggle"><input data-admin-active type="checkbox" ${product.active ? "checked" : ""}> Disponível no site</label>
             <label data-admin-condition-field class="admin-condition-field ${product.category === "cartas" ? "" : "is-hidden"}">
@@ -513,11 +518,13 @@ async function renderAdminProducts(){
         button.setAttribute("aria-selected", String(selected));
       });
       const selectedView = tab.dataset.adminTab;
+      currentAdminView = selectedView;
       adminPanel.querySelectorAll("[data-admin-view]").forEach((view) => {
         view.classList.toggle("is-hidden", view.dataset.adminView !== selectedView);
       });
       setMessage(adminMessage, "", "");
       if(selectedView === "customers") customerSearchForm.querySelector("input").focus();
+      if(selectedView !== "coupons") await renderAdminView(selectedView);
       if(selectedView === "coupons"){
         await renderAdminCoupons();
         if(!adminInventoryTimer){
@@ -603,6 +610,8 @@ newProductForm.addEventListener("submit", async (event) => {
     product.condition = product.category === "cartas" ? data.get("condition") : null;
     await apiRequest("/admin/products", { method: "POST", body: JSON.stringify(product) });
     newProductForm.reset();
+    newProductForm.querySelector(".admin-image-preview").classList.add("is-hidden");
+    newProductForm.querySelector(".admin-upload-status").textContent = "";
     syncNewProductCondition();
     setMessage(adminMessage, "Produto adicionado.", "success");
     await loadProducts();
@@ -766,8 +775,719 @@ document.getElementById("logoutButton").addEventListener("click", () => {
   lastLoginPassword = "";
   localStorage.removeItem(SESSION_TOKEN_KEY);
   hidePasswordForm();
+  userHasOrders = null;
   renderAccount();
+  renderCartExtras();
 });
+
+// ---------- Status do pedido ----------
+const ORDER_STATUS = {
+  novo: { label: "Recebido", className: "is-new" },
+  separando: { label: "Separando", className: "is-progress" },
+  pronto: { label: "Pronto para retirar", className: "is-ready" },
+  enviado: { label: "Enviado", className: "is-ready" },
+  entregue: { label: "Entregue", className: "is-done" },
+  cancelado: { label: "Cancelado", className: "is-cancelled" }
+};
+function orderStatusLabel(status, delivery){
+  if(status === "pronto" && delivery === "shipping") return "Pronto para envio";
+  return (ORDER_STATUS[status] || ORDER_STATUS.novo).label;
+}
+function orderStatusBadge(status, delivery){
+  const info = ORDER_STATUS[status] || ORDER_STATUS.novo;
+  return `<span class="order-status ${info.className}">${escapeHTML(orderStatusLabel(status || "novo", delivery))}</span>`;
+}
+function whatsappTo(phone, message){
+  const digits = String(phone || "").replace(/\D/g, "");
+  const full = digits.length <= 11 ? "55" + digits : digits;
+  return "https://wa.me/" + full + "?text=" + encodeURIComponent(message);
+}
+
+let currentAdminView = "orders";
+let adminOrderFilter = "open";
+let adminRefreshTimer = null;
+
+async function renderAdminView(view){
+  if(view === "orders") return renderAdminOrders();
+  if(view === "products") return renderAdminProducts();
+  if(view === "coupons") return renderAdminCoupons();
+  if(view === "alerts") return Promise.all([renderAdminAlerts(), renderCardRequests()]);
+  if(view === "site") return renderAdminSite();
+  if(view === "report") return renderAdminReport();
+}
+
+function setTabBadge(element, count){
+  element.textContent = count > 0 ? String(count) : "";
+  element.classList.toggle("is-hidden", !(count > 0));
+}
+
+// Atualiza os números nas abas (pedidos novos e avisos prontos para mandar).
+async function refreshAdminBadges(){
+  if(!currentUser()?.isAdmin) return;
+  try {
+    const [orders, alerts, testimonials] = await Promise.all([apiRequest("/admin/orders?status=novo"), apiRequest("/admin/stock-alerts"), apiRequest("/admin/testimonials")]);
+    setTabBadge(document.getElementById("ordersBadge"), orders.newCount);
+    setTabBadge(document.getElementById("siteBadge"), testimonials.filter((item) => !item.active && item.user_id).length);
+    setTabBadge(document.getElementById("alertsBadge"), alerts.filter((alert) => Number(alert.products?.stock) > 0).length);
+  } catch(error) { /* sem conexão: tenta de novo no próximo ciclo */ }
+}
+
+function startAdminRefresh(){
+  if(adminRefreshTimer) return;
+  adminRefreshTimer = window.setInterval(() => {
+    if(!currentUser()?.isAdmin || !accountModal.classList.contains("active")) return;
+    refreshAdminBadges();
+    if(currentAdminView === "orders") renderAdminOrders().catch(() => {});
+  }, 60000);
+}
+
+const adminOrders = document.getElementById("adminOrders");
+async function renderAdminOrders(){
+  try {
+    const result = await apiRequest(adminOrderFilter === "open" ? "/admin/orders?status=open" : "/admin/orders");
+    setTabBadge(document.getElementById("ordersBadge"), result.newCount);
+    if(!result.orders.length){
+      adminOrders.innerHTML = `<p class="empty-history">${adminOrderFilter === "open" ? "Nenhum pedido em aberto. 🎉" : "Nenhum pedido ainda."}</p>`;
+      return;
+    }
+    adminOrders.innerHTML = result.orders.map((order) => {
+      const customer = order.users;
+      const isGuest = !customer;
+      const name = isGuest ? order.guest_name : customer.name;
+      const when = new Date(order.created_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      const contact = isGuest
+        ? `<small>Sem cadastro · WhatsApp ${escapeHTML(formatPhone(order.guest_phone || ""))}</small>`
+        : `<small>CPF ${escapeHTML(formatCpf(customer.cpf))}</small>`;
+      const address = order.delivery === "shipping" && customer
+        ? `<small class="admin-order-address">📦 Envio: ${escapeHTML(customer.street)}, ${escapeHTML(customer.number)}${customer.complement ? " (" + escapeHTML(customer.complement) + ")" : ""} · ${escapeHTML(customer.neighborhood)} · CEP ${escapeHTML(customer.cep)}</small>`
+        : `<small class="admin-order-address">🏪 Retirada na loja</small>`;
+      const items = (order.order_items || []).map((item) => `<li>${item.quantity}x ${escapeHTML(item.name)}</li>`).join("");
+      const coupon = order.coupon_code ? ` · cupom ${escapeHTML(order.coupon_code)} (−${formatBRL(order.discount_amount)})` : "";
+      const cancelled = order.status === "cancelado";
+      const options = Object.keys(ORDER_STATUS).map((key) => `<option value="${key}" ${key === order.status ? "selected" : ""}>${escapeHTML(orderStatusLabel(key, order.delivery))}</option>`).join("");
+      const firstName = String(name || "").split(" ")[0];
+      const whatsButton = isGuest && order.guest_phone
+        ? `<a class="admin-order-whats" href="${whatsappTo(order.guest_phone, `Olá, ${firstName}! Aqui é da Grenin Geek Store sobre o seu pedido #${order.id}.`)}" target="_blank" rel="noopener">WhatsApp</a>`
+        : "";
+      return `<article class="admin-order ${order.status === "novo" ? "is-new" : ""} ${cancelled ? "is-cancelled" : ""}" data-admin-order="${order.id}" data-status="${order.status}">
+          <div class="admin-order-head"><strong>Pedido #${order.id}</strong>${orderStatusBadge(order.status, order.delivery)}<small>${escapeHTML(when)}</small></div>
+          <div class="admin-order-customer"><strong>${escapeHTML(name || "-")}</strong>${contact}${address}</div>
+          <ul class="admin-order-items">${items}</ul>
+          <div class="admin-order-foot">
+            <b>${formatBRL(order.total)}</b><small>${coupon}</small>
+            ${whatsButton}
+            ${cancelled ? "" : `<label class="admin-order-status">Status<select data-order-status>${options}</select></label>`}
+          </div>
+        </article>`;
+    }).join("");
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+
+adminOrders.addEventListener("change", async (event) => {
+  const select = event.target.closest("[data-order-status]");
+  if(!select) return;
+  const card = select.closest("[data-admin-order]");
+  const status = select.value;
+  if(status === "cancelado" && !confirm(`Cancelar o pedido #${card.dataset.adminOrder}?\n\nOs produtos voltam para o estoque e isso não pode ser desfeito.`)){
+    select.value = card.dataset.status;
+    return;
+  }
+  select.disabled = true;
+  try {
+    await apiRequest(`/admin/orders/${card.dataset.adminOrder}`, { method: "PATCH", body: JSON.stringify({ status }) });
+    setMessage(adminMessage, `Pedido #${card.dataset.adminOrder}: ${orderStatusLabel(status)}.`, "success");
+    await renderAdminOrders();
+    if(status === "cancelado") loadProducts().then(renderProducts).catch(() => {});
+  } catch(error) {
+    select.value = card.dataset.status;
+    select.disabled = false;
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+document.querySelectorAll("[data-order-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    adminOrderFilter = button.dataset.orderFilter;
+    document.querySelectorAll("[data-order-filter]").forEach((item) => item.classList.toggle("active", item === button));
+    renderAdminOrders();
+  });
+});
+
+// ---------- Me avise quando chegar ----------
+const alertModal = document.getElementById("alertModal");
+const alertForm = document.getElementById("alertForm");
+const alertMessage = document.getElementById("alertMessage");
+let alertProduct = null;
+
+function openStockAlert(product){
+  if(!productsFromApi){
+    window.open(whatsappLink(`Olá! Gostaria de ser avisado(a) quando o produto ${product.name} estiver disponível novamente.`), "_blank", "noopener");
+    return;
+  }
+  alertProduct = product;
+  document.getElementById("alertProductName").textContent = product.name;
+  setMessage(alertMessage, "", "");
+  alertForm.querySelector("button[type=submit]").disabled = false;
+  const nameInput = alertForm.querySelector('[name="name"]');
+  const phoneInput = alertForm.querySelector('[name="phone"]');
+  const saved = readGuest();
+  if(!nameInput.value) nameInput.value = currentUser()?.name || saved.name || "";
+  if(!phoneInput.value && saved.phone) phoneInput.value = formatPhone(saved.phone);
+  openModal(alertModal);
+  (nameInput.value ? phoneInput : nameInput).focus();
+}
+
+alertForm.querySelector('[name="phone"]').addEventListener("input", (event) => {
+  event.target.value = formatPhone(event.target.value);
+});
+alertForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if(!alertProduct) return;
+  const name = alertForm.querySelector('[name="name"]').value.trim();
+  const phone = alertForm.querySelector('[name="phone"]').value.replace(/\D/g, "");
+  if(phone.length < 10 || phone.length > 11){
+    setMessage(alertMessage, "Digite um WhatsApp com DDD, só números.", "error");
+    return;
+  }
+  const button = alertForm.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await apiRequest("/stock-alerts", { method: "POST", body: JSON.stringify({ productId: alertProduct.id, name, phone }) });
+    saveGuest({ ...readGuest(), name, phone });
+    setMessage(alertMessage, "Pronto! Você vai receber uma mensagem no WhatsApp quando chegar. 🙌", "success");
+  } catch(error) {
+    button.disabled = false;
+    setMessage(alertMessage, error.message, "error");
+  }
+});
+
+const adminAlerts = document.getElementById("adminAlerts");
+async function renderAdminAlerts(){
+  try {
+    const alerts = await apiRequest("/admin/stock-alerts");
+    setTabBadge(document.getElementById("alertsBadge"), alerts.filter((alert) => Number(alert.products?.stock) > 0).length);
+    if(!alerts.length){
+      adminAlerts.innerHTML = `<p class="empty-history">Nenhum pedido de aviso pendente.</p>`;
+      return;
+    }
+    const groups = new Map();
+    alerts.forEach((alert) => {
+      if(!groups.has(alert.product_id)) groups.set(alert.product_id, { product: alert.products || {}, people: [] });
+      groups.get(alert.product_id).people.push(alert);
+    });
+    const sorted = [...groups.values()].sort((a, b) => (Number(b.product.stock) > 0) - (Number(a.product.stock) > 0) || b.people.length - a.people.length);
+    adminAlerts.innerHTML = sorted.map(({ product, people }) => {
+      const available = Number(product.stock) > 0;
+      return `<article class="admin-alert-group ${available ? "is-available" : ""}">
+          <div class="admin-alert-head">
+            <strong>${escapeHTML(product.name || "Produto")}</strong>
+            <span class="order-status ${available ? "is-ready" : "is-cancelled"}">${available ? `Chegou! ${product.stock} em estoque` : "Ainda esgotado"}</span>
+            <small>${people.length} ${people.length === 1 ? "pessoa esperando" : "pessoas esperando"}</small>
+          </div>
+          <ul>${people.map((alert) => {
+            const firstName = String(alert.name).split(" ")[0];
+            const text = `Olá, ${firstName}! Aqui é da Grenin Geek Store. O produto ${product.name} que você pediu para ser avisado(a) chegou! Garanta o seu: https://grenin-cmd.github.io/grenin-geek/produto/${productPageId(alert.product_id)}.html`;
+            return `<li data-stock-alert="${alert.id}">
+                <span><strong>${escapeHTML(alert.name)}</strong><small>${escapeHTML(formatPhone(alert.phone))} · pediu em ${new Date(alert.created_at).toLocaleDateString("pt-BR")}</small></span>
+                ${available ? `<a class="admin-order-whats" href="${whatsappTo(alert.phone, text)}" target="_blank" rel="noopener" data-alert-notify>Avisar no WhatsApp</a>` : ""}
+                <button type="button" class="admin-alert-remove" data-alert-remove aria-label="Remover pedido de aviso de ${escapeHTML(alert.name)}">Remover</button>
+              </li>`;
+          }).join("")}</ul>
+        </article>`;
+    }).join("");
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+
+adminAlerts.addEventListener("click", async (event) => {
+  const row = event.target.closest("[data-stock-alert]");
+  if(!row) return;
+  const id = row.dataset.stockAlert;
+  if(event.target.closest("[data-alert-notify]")){
+    // O link abre o WhatsApp normalmente; aqui só marcamos como avisado.
+    apiRequest(`/admin/stock-alerts/${id}/notified`, { method: "POST", body: "{}" })
+      .then(() => { row.classList.add("is-done"); window.setTimeout(renderAdminAlerts, 1500); })
+      .catch((error) => setMessage(adminMessage, error.message, "error"));
+    return;
+  }
+  if(event.target.closest("[data-alert-remove]")){
+    if(!confirm("Remover este pedido de aviso?")) return;
+    try {
+      await apiRequest(`/admin/stock-alerts/${id}`, { method: "DELETE" });
+      await renderAdminAlerts();
+    } catch(error) {
+      setMessage(adminMessage, error.message, "error");
+    }
+  }
+});
+
+// ---------- Foto pelo painel: reduz no navegador e envia ----------
+function readAsDataURL(blob){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Não foi possível ler a foto."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shrinkImage(file, maxSize = 1200){
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Esse arquivo não parece ser uma foto."));
+      element.src = url;
+    });
+    const scale = Math.min(1, maxSize / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.naturalWidth * scale);
+    canvas.height = Math.round(image.naturalHeight * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const toBlob = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.85));
+    let blob = await toBlob("image/webp");
+    if(!blob || blob.type !== "image/webp") blob = await toBlob("image/jpeg");
+    if(!blob) throw new Error("Não foi possível preparar a foto.");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+adminPanel.addEventListener("change", async (event) => {
+  const fileInput = event.target.closest("[data-image-upload]");
+  if(!fileInput || !fileInput.files[0]) return;
+  const field = fileInput.closest("[data-image-field]");
+  const textInput = field.querySelector('input:not([type="file"])');
+  const preview = field.querySelector(".admin-image-preview");
+  const status = field.querySelector(".admin-upload-status");
+  status.textContent = "Enviando foto...";
+  status.className = "admin-upload-status";
+  try {
+    const blob = await shrinkImage(fileInput.files[0]);
+    const dataUrl = await readAsDataURL(blob);
+    const result = await apiRequest("/admin/images", { method: "POST", body: JSON.stringify({ contentType: blob.type, data: dataUrl.split(",")[1] }) });
+    textInput.value = result.url;
+    preview.src = result.url;
+    preview.classList.remove("is-hidden");
+    status.textContent = field.closest("[data-admin-product]") ? "Foto enviada! Clique em Salvar para trocar." : "Foto enviada!";
+    status.className = "admin-upload-status is-ok";
+  } catch(error) {
+    status.textContent = error.message;
+    status.className = "admin-upload-status is-error";
+  } finally {
+    fileInput.value = "";
+  }
+});
+
+// ---------- Contador de visitas (sem dados pessoais: só origem e tipo de página) ----------
+function visitSource(){
+  const params = new URLSearchParams(window.location.search);
+  const utm = (params.get("utm_source") || "").toLowerCase();
+  let host = "";
+  try { host = document.referrer ? new URL(document.referrer).hostname : ""; } catch(error) { host = ""; }
+  const text = utm || host;
+  if(!text || host === window.location.hostname && !utm) return "direto";
+  if(/google\./.test(text) || text === "google") return "google";
+  if(/instagram/.test(text)) return "instagram";
+  if(/facebook|fb\.|^fb$/.test(text)) return "facebook";
+  if(/whatsapp|wa\.me/.test(text)) return "whatsapp";
+  return "outros";
+}
+function trackVisit(page){
+  try {
+    if(sessionStorage.getItem("grenin-visit")) return;
+    sessionStorage.setItem("grenin-visit", "1");
+  } catch(error) { return; }
+  fetch(`${API_BASE}/visit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: visitSource(), page }), keepalive: true }).catch(() => {});
+}
+
+// ---------- Página inicial: eventos e depoimentos ----------
+function formatEventDate(value){
+  const date = new Date(value);
+  const day = date.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
+  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return { day: day.charAt(0).toUpperCase() + day.slice(1), time, short: date.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "") };
+}
+async function loadHomeContent(){
+  let content;
+  try { content = await apiRequest("/content"); } catch(error) { return; }
+  const eventsSection = document.getElementById("eventos");
+  const events = content.events || [];
+  eventsSection.classList.toggle("is-hidden", events.length === 0);
+  document.getElementById("eventsList").innerHTML = events.map((event) => {
+    const when = formatEventDate(event.starts_at);
+    const price = event.price === null || event.price === 0 ? "Entrada gratuita" : `Inscrição ${formatBRL(event.price)}`;
+    const message = `Olá! Quero participar do evento "${event.title}" (${when.day}, ${when.time}).`;
+    return `<article class="event-card">
+        <div class="event-date"><strong>${escapeHTML(when.short.split(" ")[0])}</strong><span>${escapeHTML(when.short.split(" ").slice(1).join(" "))}</span></div>
+        <div class="event-info">
+          <h3>${escapeHTML(event.title)}</h3>
+          <p class="event-meta">${escapeHTML(when.day)} · ${escapeHTML(when.time)} · ${escapeHTML(price)}${event.spots ? ` · ${event.spots} vagas` : ""}</p>
+          ${event.description ? `<p>${escapeHTML(event.description)}</p>` : ""}
+          <a class="btn-primary event-cta" href="${whatsappLink(message)}" target="_blank" rel="noopener">Quero participar</a>
+        </div>
+      </article>`;
+  }).join("");
+  document.getElementById("eventsJsonLd")?.remove();
+  if(events.length){
+    const script = document.createElement("script");
+    script.type = "application/ld+json";
+    script.id = "eventsJsonLd";
+    script.textContent = JSON.stringify(events.map((event) => ({
+      "@context": "https://schema.org",
+      "@type": "Event",
+      name: event.title,
+      startDate: event.starts_at,
+      description: event.description || event.title,
+      eventStatus: "https://schema.org/EventScheduled",
+      eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+      location: { "@type": "Place", name: "Grenin Geek Store", address: { "@type": "PostalAddress", streetAddress: "Rua Argentina, 54 - Novo Mundo", addressLocality: "Cláudio", addressRegion: "MG", addressCountry: "BR" } },
+      organizer: { "@type": "Organization", name: "Grenin Geek Store", url: "https://grenin-cmd.github.io/grenin-geek/" },
+      offers: { "@type": "Offer", price: event.price || 0, priceCurrency: "BRL", availability: "https://schema.org/InStock", url: "https://grenin-cmd.github.io/grenin-geek/#eventos" }
+    }))).replace(/</g, "\\u003c");
+    document.head.appendChild(script);
+  }
+  const testimonials = content.testimonials || [];
+  document.getElementById("depoimentos").classList.toggle("is-hidden", testimonials.length === 0);
+  document.getElementById("testimonialsList").innerHTML = testimonials.map((item) => `
+      <figure class="testimonial-card">
+        <div class="testimonial-stars" aria-label="Nota ${item.rating} de 5">${"★".repeat(item.rating)}<span>${"★".repeat(5 - item.rating)}</span></div>
+        <blockquote>“${escapeHTML(item.text)}”</blockquote>
+        <figcaption>${escapeHTML(item.name)}</figcaption>
+      </figure>`).join("");
+}
+
+// ---------- Procuro uma carta ----------
+const cardRequestModal = document.getElementById("cardRequestModal");
+const cardRequestForm = document.getElementById("cardRequestForm");
+const cardRequestMessage = document.getElementById("cardRequestMessage");
+function openCardRequest(){
+  if(!productsFromApi){
+    window.open(whatsappLink("Olá! Estou procurando uma carta/produto que não encontrei no site."), "_blank", "noopener");
+    return;
+  }
+  setMessage(cardRequestMessage, "", "");
+  cardRequestForm.querySelector("button[type=submit]").disabled = false;
+  const saved = readGuest();
+  const nameInput = cardRequestForm.querySelector('[name="name"]');
+  const phoneInput = cardRequestForm.querySelector('[name="phone"]');
+  if(!nameInput.value) nameInput.value = currentUser()?.name || saved.name || "";
+  if(!phoneInput.value && saved.phone) phoneInput.value = formatPhone(saved.phone);
+  openModal(cardRequestModal);
+  cardRequestForm.querySelector('[name="card"]').focus();
+}
+document.getElementById("openCardRequest").addEventListener("click", openCardRequest);
+cardRequestForm.querySelector('[name="phone"]').addEventListener("input", (event) => { event.target.value = formatPhone(event.target.value); });
+cardRequestForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = new FormData(cardRequestForm);
+  const phone = String(data.get("phone") || "").replace(/\D/g, "");
+  if(phone.length < 10 || phone.length > 11){
+    setMessage(cardRequestMessage, "Digite um WhatsApp com DDD, só números.", "error");
+    return;
+  }
+  const button = cardRequestForm.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const name = String(data.get("name") || "").trim();
+    await apiRequest("/card-requests", { method: "POST", body: JSON.stringify({ name, phone, card: data.get("card"), details: data.get("details") }) });
+    saveGuest({ ...readGuest(), name, phone });
+    cardRequestForm.querySelector('[name="card"]').value = "";
+    cardRequestForm.querySelector('[name="details"]').value = "";
+    setMessage(cardRequestMessage, "Pedido enviado! Vamos procurar e te chamamos no WhatsApp. 🔎", "success");
+  } catch(error) {
+    setMessage(cardRequestMessage, error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// ---------- Carrinho: sugestões e dica de cupom ----------
+let userHasOrders = null;
+const cartSuggestions = document.getElementById("cartSuggestions");
+const couponHint = document.getElementById("couponHint");
+function cartSuggestionList(){
+  const inCart = new Set(cart.map((item) => item.id));
+  const cartCategories = new Set(cart.map((item) => PRODUCTS_BY_ID[item.id]?.category).filter(Boolean));
+  const tcg = cartCategories.has("pokemon-tcg") || cartCategories.has("cartas");
+  return PRODUCTS
+    .filter((product) => !inCart.has(product.id) && product.stock > 0)
+    .map((product) => {
+      let score = 0;
+      if(cartCategories.has(product.category)) score += 2;
+      if(tcg && product.category === "acessorios") score += 3;
+      return { product, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.product.price - b.product.price)
+    .slice(0, 3)
+    .map((item) => item.product);
+}
+function renderCartExtras(){
+  const suggestions = cart.length && productsFromApi ? cartSuggestionList() : [];
+  cartSuggestions.classList.toggle("is-hidden", suggestions.length === 0);
+  cartSuggestions.innerHTML = suggestions.length ? `<h3>Você também pode gostar</h3>` + suggestions.map((product) => `
+      <div class="cart-suggestion">
+        ${product.image ? `<img src="${escapeHTML(product.image)}" alt="" loading="lazy">` : `<span class="cart-suggestion-img"></span>`}
+        <span><strong>${escapeHTML(product.name)}</strong><small>${formatBRL(product.price)}</small></span>
+        <button type="button" data-suggest-id="${escapeHTML(product.id)}" aria-label="Adicionar ${escapeHTML(product.name)} ao carrinho">+ Adicionar</button>
+      </div>`).join("") : "";
+  let hint = "";
+  if(productsFromApi && cart.length && !appliedCoupon){
+    if(!currentUser()) hint = "🎁 Crie sua conta e ganhe 5% na primeira compra com o cupom <strong>PRIMEIRACOMPRA</strong>.";
+    else if(userHasOrders === false) hint = "🎁 Primeira compra? Use o cupom <strong>PRIMEIRACOMPRA</strong> e ganhe 5%.";
+  }
+  couponHint.innerHTML = hint;
+  couponHint.classList.toggle("is-hidden", !hint);
+}
+cartSuggestions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-suggest-id]");
+  if(button) addToCart(button.dataset.suggestId);
+});
+
+// ---------- Conta do cliente: primeira compra, pontos e depoimento ----------
+const TESTIMONIAL_SENT_KEY = "grenin-testimonial-sent";
+function renderCustomerExtras(orders){
+  const valid = orders.filter((order) => order.status !== "cancelado");
+  userHasOrders = valid.length > 0;
+  document.getElementById("firstOrderBanner").classList.toggle("is-hidden", userHasOrders);
+  let sent = false;
+  try { sent = localStorage.getItem(TESTIMONIAL_SENT_KEY) === String(currentUser()?.id); } catch(error) { sent = false; }
+  document.getElementById("testimonialBox").classList.toggle("is-hidden", sent || !orders.some((order) => order.status === "entregue"));
+  renderCartExtras();
+  renderPoints();
+}
+
+async function renderPoints(){
+  const box = document.getElementById("pointsBox");
+  let data;
+  try { data = await apiRequest("/me/points"); } catch(error) { box.classList.add("is-hidden"); return; }
+  box.classList.remove("is-hidden");
+  const progress = Math.min(100, Math.round((data.points / data.cost) * 100));
+  document.getElementById("pointsValue").textContent = `${data.points} pts`;
+  document.getElementById("pointsBarFill").style.width = progress + "%";
+  box.querySelector(".points-bar").setAttribute("aria-valuenow", String(Math.min(data.points, data.cost)));
+  document.getElementById("pointsHint").textContent = data.points >= data.cost
+    ? "Você já pode trocar seus pontos por um cupom de 10% (até R$ 10)!"
+    : `Cada R$ 1 em pedidos entregues vale 1 ponto. Faltam ${data.cost - data.points} pontos para um cupom de 10% (até R$ 10).`;
+  document.getElementById("redeemPointsButton").disabled = data.points < data.cost;
+  document.getElementById("pointsCoupons").innerHTML = data.coupons.map((coupon) => `
+      <div class="points-coupon"><span><strong>${escapeHTML(coupon.code)}</strong><small>${escapeHTML(coupon.description)}${coupon.expires_at ? ` · vale até ${new Date(coupon.expires_at).toLocaleDateString("pt-BR")}` : ""}</small></span>
+      <button type="button" data-use-coupon="${escapeHTML(coupon.code)}">Usar no carrinho</button></div>`).join("");
+}
+document.getElementById("redeemPointsButton").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  if(!confirm("Trocar 200 pontos por um cupom de 10% de desconto (até R$ 10)?")) return;
+  button.disabled = true;
+  const message = document.getElementById("pointsMessage");
+  try {
+    const result = await apiRequest("/me/points/redeem", { method: "POST", body: "{}" });
+    setMessage(message, `Seu cupom ${result.code} está pronto! Ele vale por 90 dias.`, "success");
+    await renderPoints();
+  } catch(error) {
+    setMessage(message, error.message, "error");
+    button.disabled = false;
+  }
+});
+document.getElementById("pointsCoupons").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-use-coupon]");
+  if(!button) return;
+  couponInput.value = button.dataset.useCoupon;
+  closeModal(accountModal);
+  openCart();
+  applyCouponBtn.click();
+});
+
+const testimonialForm = document.getElementById("testimonialForm");
+testimonialForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = new FormData(testimonialForm);
+  const message = document.getElementById("testimonialMessage");
+  try {
+    await apiRequest("/me/testimonial", { method: "POST", body: JSON.stringify({ text: data.get("text"), rating: Number(data.get("rating") || 5) }) });
+    try { localStorage.setItem(TESTIMONIAL_SENT_KEY, String(currentUser()?.id)); } catch(error) { /* sem armazenamento */ }
+    testimonialForm.reset();
+    setMessage(message, "Obrigado! Seu depoimento vai aparecer no site depois que a loja aprovar. 💛", "success");
+  } catch(error) {
+    setMessage(message, error.message, "error");
+  }
+});
+
+// ---------- Painel: "Procuram uma carta" ----------
+let cardRequestFilter = "aberto";
+const adminCardRequests = document.getElementById("adminCardRequests");
+const CARD_REQUEST_LABELS = { aberto: "Em aberto", encontrado: "Encontrada", arquivado: "Arquivada" };
+async function renderCardRequests(){
+  try {
+    const requests = await apiRequest(`/admin/card-requests?status=${cardRequestFilter}`);
+    adminCardRequests.innerHTML = requests.length ? requests.map((request) => {
+      const firstName = String(request.name).split(" ")[0];
+      const text = `Olá, ${firstName}! Aqui é da Grenin Geek Store sobre a sua procura por: ${request.card}.`;
+      const options = Object.entries(CARD_REQUEST_LABELS).map(([key, label]) => `<option value="${key}" ${key === request.status ? "selected" : ""}>${label}</option>`).join("");
+      return `<article class="admin-alert-group" data-card-request="${request.id}">
+          <div class="admin-alert-head"><strong>${escapeHTML(request.card)}</strong><small>pedido em ${new Date(request.created_at).toLocaleDateString("pt-BR")}</small></div>
+          ${request.details ? `<p class="admin-help">${escapeHTML(request.details)}</p>` : ""}
+          <ul><li>
+            <span><strong>${escapeHTML(request.name)}</strong><small>${escapeHTML(formatPhone(request.phone))}${request.user_id ? " · tem conta" : ""}</small></span>
+            <a class="admin-order-whats" href="${whatsappTo(request.phone, text)}" target="_blank" rel="noopener">WhatsApp</a>
+            <label class="admin-order-status">Status<select data-request-status>${options}</select></label>
+          </li></ul>
+        </article>`;
+    }).join("") : `<p class="empty-history">Nenhum pedido ${cardRequestFilter === "aberto" ? "em aberto" : CARD_REQUEST_LABELS[cardRequestFilter].toLowerCase()}.</p>`;
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+document.querySelectorAll("[data-request-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    cardRequestFilter = button.dataset.requestFilter;
+    document.querySelectorAll("[data-request-filter]").forEach((item) => item.classList.toggle("active", item === button));
+    renderCardRequests();
+  });
+});
+adminCardRequests.addEventListener("change", async (event) => {
+  const select = event.target.closest("[data-request-status]");
+  if(!select) return;
+  const id = select.closest("[data-card-request]").dataset.cardRequest;
+  try {
+    await apiRequest(`/admin/card-requests/${id}`, { method: "PATCH", body: JSON.stringify({ status: select.value }) });
+    setMessage(adminMessage, `Encomenda marcada como "${CARD_REQUEST_LABELS[select.value]}".`, "success");
+    await renderCardRequests();
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+
+// ---------- Painel: depoimentos e eventos ----------
+const adminTestimonials = document.getElementById("adminTestimonials");
+const adminEvents = document.getElementById("adminEvents");
+async function renderAdminSite(){
+  try {
+    const [testimonials, events] = await Promise.all([apiRequest("/admin/testimonials"), apiRequest("/admin/events")]);
+    setTabBadge(document.getElementById("siteBadge"), testimonials.filter((item) => !item.active && item.user_id).length);
+    adminTestimonials.innerHTML = testimonials.length ? testimonials.map((item) => {
+      const pending = !item.active && item.user_id;
+      return `<article class="admin-alert-group ${pending ? "is-available" : ""}" data-testimonial="${item.id}">
+          <div class="admin-alert-head"><strong>${escapeHTML(item.name)}</strong><span class="testimonial-stars">${"★".repeat(item.rating)}</span>
+            <span class="order-status ${item.active ? "is-ready" : pending ? "is-new" : "is-cancelled"}">${item.active ? "No site" : pending ? "Aguardando aprovação" : "Escondido"}</span></div>
+          <p class="admin-help">“${escapeHTML(item.text)}”</p>
+          <div class="admin-row-actions">
+            <button type="button" class="admin-order-whats" data-testimonial-toggle="${item.active ? "false" : "true"}">${item.active ? "Esconder" : "Mostrar no site"}</button>
+            <button type="button" class="admin-alert-remove" data-testimonial-delete>Apagar</button>
+          </div>
+        </article>`;
+    }).join("") : `<p class="empty-history">Nenhum depoimento ainda.</p>`;
+    adminEvents.innerHTML = events.length ? events.map((event) => {
+      const when = formatEventDate(event.starts_at);
+      const past = new Date(event.starts_at).getTime() < Date.now() - 6 * 3600000;
+      return `<article class="admin-alert-group" data-event="${event.id}">
+          <div class="admin-alert-head"><strong>${escapeHTML(event.title)}</strong>
+            <span class="order-status ${past ? "is-done" : event.active ? "is-ready" : "is-cancelled"}">${past ? "Já aconteceu" : event.active ? "No site" : "Escondido"}</span>
+            <small>${escapeHTML(when.day)} · ${escapeHTML(when.time)} · ${event.price ? formatBRL(event.price) : "grátis"}${event.spots ? ` · ${event.spots} vagas` : ""}</small></div>
+          ${event.description ? `<p class="admin-help">${escapeHTML(event.description)}</p>` : ""}
+          <div class="admin-row-actions">
+            ${past ? "" : `<button type="button" class="admin-order-whats" data-event-toggle="${event.active ? "false" : "true"}">${event.active ? "Esconder" : "Mostrar no site"}</button>`}
+            <button type="button" class="admin-alert-remove" data-event-delete>Apagar</button>
+          </div>
+        </article>`;
+    }).join("") : `<p class="empty-history">Nenhum evento cadastrado.</p>`;
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+document.getElementById("newTestimonialForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    await apiRequest("/admin/testimonials", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+    form.reset();
+    setMessage(adminMessage, "Depoimento adicionado ao site.", "success");
+    await renderAdminSite();
+    loadHomeContent();
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+document.getElementById("newEventForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  data.startsAt = data.startsAt ? new Date(data.startsAt).toISOString() : "";
+  try {
+    await apiRequest("/admin/events", { method: "POST", body: JSON.stringify(data) });
+    form.reset();
+    setMessage(adminMessage, "Evento adicionado ao site.", "success");
+    await renderAdminSite();
+    loadHomeContent();
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+document.getElementById("adminSiteView").addEventListener("click", async (event) => {
+  const testimonial = event.target.closest("[data-testimonial]");
+  const eventCard = event.target.closest("[data-event]");
+  try {
+    if(testimonial && event.target.closest("[data-testimonial-toggle]")){
+      await apiRequest(`/admin/testimonials/${testimonial.dataset.testimonial}`, { method: "PATCH", body: JSON.stringify({ active: event.target.closest("[data-testimonial-toggle]").dataset.testimonialToggle === "true" }) });
+    } else if(testimonial && event.target.closest("[data-testimonial-delete]")){
+      if(!confirm("Apagar este depoimento?")) return;
+      await apiRequest(`/admin/testimonials/${testimonial.dataset.testimonial}`, { method: "DELETE" });
+    } else if(eventCard && event.target.closest("[data-event-toggle]")){
+      await apiRequest(`/admin/events/${eventCard.dataset.event}`, { method: "PATCH", body: JSON.stringify({ active: event.target.closest("[data-event-toggle]").dataset.eventToggle === "true" }) });
+    } else if(eventCard && event.target.closest("[data-event-delete]")){
+      if(!confirm("Apagar este evento?")) return;
+      await apiRequest(`/admin/events/${eventCard.dataset.event}`, { method: "DELETE" });
+    } else {
+      return;
+    }
+    await renderAdminSite();
+    loadHomeContent();
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+
+// ---------- Painel: relatório do mês ----------
+const reportMonth = document.getElementById("reportMonth");
+const adminReport = document.getElementById("adminReport");
+const SOURCE_LABELS = { google: "Google", instagram: "Instagram", facebook: "Facebook", whatsapp: "WhatsApp", direto: "Direto / favoritos", outros: "Outros sites" };
+function currentMonthValue(){
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+  return `${parts.find((part) => part.type === "year").value}-${parts.find((part) => part.type === "month").value}`;
+}
+async function renderAdminReport(){
+  if(!reportMonth.value) reportMonth.value = currentMonthValue();
+  reportMonth.max = currentMonthValue();
+  adminReport.innerHTML = `<p class="empty-history">Carregando...</p>`;
+  try {
+    const report = await apiRequest(`/admin/report?month=${reportMonth.value}`);
+    const conversion = report.visits ? `${((report.orders / report.visits) * 100).toFixed(1).replace(".", ",")}% das visitas viraram pedido` : "Sem visitas registradas ainda";
+    const sources = Object.entries(report.visitsBySource).sort((a, b) => b[1] - a[1]);
+    adminReport.innerHTML = `
+      <div class="report-tiles">
+        <div class="report-tile"><span>Faturamento</span><strong>${formatBRL(report.revenue)}</strong><small>${report.discounts ? `${formatBRL(report.discounts)} em descontos` : "sem descontos"}</small></div>
+        <div class="report-tile"><span>Pedidos</span><strong>${report.orders}</strong><small>${report.cancelled} cancelado${report.cancelled === 1 ? "" : "s"} · ${report.shippingOrders} com envio</small></div>
+        <div class="report-tile"><span>Ticket médio</span><strong>${formatBRL(report.averageTicket)}</strong><small>valor médio por pedido</small></div>
+        <div class="report-tile"><span>Visitas</span><strong>${report.visits}</strong><small>${conversion}</small></div>
+      </div>
+      <div class="report-columns">
+        <section><h5>Mais vendidos</h5>${report.topProducts.length ? `<table class="report-table"><thead><tr><th>Produto</th><th>Qtd.</th><th>Total</th></tr></thead><tbody>${report.topProducts.map((item) => `<tr><td>${escapeHTML(item.name)}</td><td>${item.quantity}</td><td>${formatBRL(item.revenue)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty-history">Nenhuma venda neste mês.</p>`}</section>
+        <section><h5>Clientes que mais compraram</h5>${report.topCustomers.length ? `<table class="report-table"><thead><tr><th>Cliente</th><th>Pedidos</th><th>Total</th></tr></thead><tbody>${report.topCustomers.map((item) => `<tr><td>${escapeHTML(item.name)}${item.guest ? " <small>(sem cadastro)</small>" : ""}</td><td>${item.orders}</td><td>${formatBRL(item.total)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty-history">Nenhum cliente neste mês.</p>`}</section>
+        <section><h5>De onde vieram as visitas</h5>${sources.length ? `<table class="report-table"><thead><tr><th>Origem</th><th>Visitas</th><th>%</th></tr></thead><tbody>${sources.map(([source, count]) => `<tr><td>${SOURCE_LABELS[source] || source}</td><td>${count}</td><td>${Math.round((count / report.visits) * 100)}%</td></tr>`).join("")}</tbody></table>` : `<p class="empty-history">O contador começa a registrar depois da publicação.</p>`}</section>
+      </div>`;
+  } catch(error) {
+    adminReport.innerHTML = "";
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+reportMonth.addEventListener("change", renderAdminReport);
 
 // ---------- Recuperar e alterar senha ----------
 function formatCpf(value){
@@ -1082,6 +1802,7 @@ function updateCart(){
     cartDiscountRow.classList.remove("show");
     cartTotalEl.textContent = formatBRL(0);
     cartCountEl.textContent = "0";
+    renderCartExtras();
     return;
   }
 
@@ -1118,9 +1839,7 @@ function updateCart(){
   }).join("");
 
   const subtotal = cartSubtotal();
-  const discount = appliedCoupon
-    ? appliedCoupon.singleUse ? Math.round((subtotal * appliedCoupon.percent + Number.EPSILON) * 100) / 100 : subtotal * appliedCoupon.percent
-    : 0;
+  const discount = couponDiscount(subtotal);
   const total = subtotal - discount;
 
   cartSubtotalEl.textContent = formatBRL(subtotal);
@@ -1135,6 +1854,7 @@ function updateCart(){
   }
 
   cartTotalEl.textContent = formatBRL(total);
+  renderCartExtras();
 }
 
 applyCouponBtn.addEventListener("click", async () => {
@@ -1156,8 +1876,8 @@ applyCouponBtn.addEventListener("click", async () => {
       couponMessageEl.textContent = "Este cupom exige login e só pode ser usado uma vez por conta.";
       couponMessageEl.className = "coupon-message error";
     } else {
-      appliedCoupon = { code: coupon.code, percent: coupon.percent, singleUse: coupon.singleUse };
-      couponMessageEl.textContent = `Cupom aplicado! ${Math.round(coupon.percent * 100)}% de desconto.`;
+      appliedCoupon = { code: coupon.code, percent: coupon.percent, singleUse: coupon.singleUse, maxDiscount: coupon.maxDiscount ?? null };
+      couponMessageEl.textContent = `Cupom aplicado! ${Math.round(coupon.percent * 100)}% de desconto${coupon.maxDiscount ? ` (até ${formatBRL(coupon.maxDiscount)})` : ""}.`;
       couponMessageEl.className = "coupon-message success";
     }
   } catch(error) {
@@ -1171,11 +1891,17 @@ applyCouponBtn.addEventListener("click", async () => {
   updateCart();
 });
 
+// Desconto do cupom, respeitando o limite em reais (cupons de pontos).
+function couponDiscount(subtotal){
+  if(!appliedCoupon) return 0;
+  let discount = Math.round((subtotal * appliedCoupon.percent + Number.EPSILON) * 100) / 100;
+  if(appliedCoupon.maxDiscount) discount = Math.min(discount, appliedCoupon.maxDiscount);
+  return discount;
+}
+
 function orderTotals(delivery = "pickup"){
   const subtotal = cartSubtotal();
-  const discount = appliedCoupon
-    ? Math.round((subtotal * appliedCoupon.percent + Number.EPSILON) * 100) / 100
-    : 0;
+  const discount = couponDiscount(subtotal);
   return { subtotal, discount, shipping: 0, total: subtotal - discount };
 }
 
@@ -1394,6 +2120,11 @@ async function initializeStore(){
   renderProducts();
   updateCart();
   addProductFromUrl();
+  openStockAlertFromUrl();
+  if(productsFromApi){
+    loadHomeContent();
+    trackVisit("inicio");
+  }
   await renderAccount();
 }
 
@@ -1409,6 +2140,18 @@ function addProductFromUrl(){
   if(!product || product.stock <= 0) return;
   if(getCartQuantity(id) === 0) addToCart(id);
   else openCart();
+}
+
+// Página de produto esgotado manda para "?avise=<id>": abre o pedido de aviso.
+function openStockAlertFromUrl(){
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("avise");
+  if(!id) return;
+  params.delete("avise");
+  const query = params.toString();
+  history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+  const product = PRODUCTS_BY_ID[id];
+  if(product && product.stock <= 0) openStockAlert(product);
 }
 
 initializeStore();
