@@ -130,6 +130,7 @@ function head({ title, description, canonical, image, type = "website", extra = 
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary_large_image">
 ${extra}<link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="../assets/favicon-192.png">
 <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
