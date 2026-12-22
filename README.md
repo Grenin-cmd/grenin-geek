@@ -44,10 +44,11 @@ No painel do Supabase:
 8. Execute `supabase/migrations/009_guest_checkout.sql` para liberar a compra sem cadastro (retirada na loja com nome e WhatsApp).
 9. Execute `supabase/migrations/010_password_reset.sql` para ativar a recuperação de senha (senha temporária e troca obrigatória).
 10. Execute `supabase/migrations/011_order_status_alerts_images.sql` para ativar o status dos pedidos, o "Me avise quando chegar" e a pasta de fotos `product-images` no Storage.
-11. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
-12. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
-13. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
-14. Faça commit e aguarde o GitHub Pages atualizar.
+11. Execute `supabase/migrations/012_loyalty_content_reports.sql` para ativar o cupom de primeira compra, o programa de pontos, depoimentos, eventos, "Procuro uma carta" e o contador de visitas.
+12. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
+13. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
+14. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
+15. Faça commit e aguarde o GitHub Pages atualizar.
 
 O arquivo `supabase/config.toml` também registra `verify_jwt = false` para deploy feito pela CLI.
 
@@ -66,6 +67,17 @@ Clientes sem conta podem finalizar pedidos de **retirada na loja** informando s�
 - **Pedidos**: primeira aba do painel. Pedidos novos ficam em destaque e o número aparece na aba (atualiza a cada minuto). Mude o status (Recebido → Separando → Pronto para retirar / Enviado → Entregue) e o cliente vê na conta dele. **Cancelado** devolve os produtos ao estoque, libera cupom de uso único e não pode ser desfeito.
 - **Avisos**: clientes que clicaram em "Avise-me quando chegar" num produto esgotado. Quando o produto volta ao estoque, ele sobe para o topo com o selo "Chegou!"; clique em **Avisar no WhatsApp** e a mensagem já vai pronta com o link do produto.
 - **Fotos**: no cadastro ou em "Editar dados do produto", clique em **📷 Enviar foto**. O site reduz a foto no próprio celular/computador e guarda no Storage do Supabase; depois é só clicar em Salvar.
+
+## Vendas e relacionamento
+
+- **Cupom de primeira compra**: `PRIMEIRACOMPRA` dá 5% e só vale no primeiro pedido de uma conta (se esse pedido for cancelado, o cupom volta a valer). Para desligar, desative o cupom na aba **Cupons e estoque**.
+- **Programa de pontos**: cada R$ 1 em pedidos com status **Entregue** vira 1 ponto. Com 200 pontos o cliente troca, na própria conta, por um cupom pessoal de 10% (desconto máximo de R$ 10), válido por 90 dias. Por isso, marque os pedidos como **Entregue** no painel.
+- **Você também pode gostar**: o carrinho sugere produtos em estoque (sleeves para quem compra TCG, itens da mesma categoria) e as páginas de produto mostram até 4 recomendações.
+- **Procuro uma carta**: botão na página inicial. Os pedidos aparecem na aba **Avisos** do painel, com botão de WhatsApp e status (Em aberto, Encontrada, Arquivada).
+- **Depoimentos**: aba **Site** do painel. Cadastre avaliações reais com a permissão do cliente; clientes com pedido entregue também podem enviar pela conta e o depoimento só aparece depois que você aprovar. A seção some da página inicial quando não há depoimentos.
+- **Eventos e torneios**: aba **Site** do painel. Os próximos eventos aparecem na página inicial com botão "Quero participar" (WhatsApp) e dados de evento para o Google. Eventos passados somem sozinhos.
+- **Relatório**: aba **Relatório** do painel, por mês: faturamento, pedidos, ticket médio, descontos, produtos mais vendidos, clientes que mais compraram e visitas por origem.
+- **Contador de visitas**: conta uma vez por visita (sessão do navegador) e guarda só a data, a origem (Google, Instagram, Facebook, WhatsApp, direto ou outros) e o tipo de página. Nenhum dado pessoal ou IP é salvo. Para medir divulgação, use links com `?utm_source=instagram`, por exemplo.
 
 ## Recuperar senha
 
