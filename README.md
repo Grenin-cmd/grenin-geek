@@ -54,7 +54,7 @@ O arquivo `supabase/config.toml` também registra `verify_jwt = false` para depl
 
 Configure o segredo `STORE_SERVICE_ROLE_KEY` na Edge Function com a chave de serviço do projeto. Nunca coloque essa chave no frontend ou no GitHub.
 
-Opcional, mas recomendado: configure também o segredo `ALLOWED_ORIGINS` com o endereço do site (por exemplo `https://grenin-cmd.github.io`). Assim a API só aceita chamadas vindas da loja. Vários endereços podem ser separados por vírgula. Sem esse segredo, a API continua aceitando qualquer origem.
+Opcional, mas recomendado: configure também o segredo `ALLOWED_ORIGINS` com o endereço do site (por exemplo `https://greningeek.com.br,https://www.greningeek.com.br`). Assim a API só aceita chamadas vindas da loja. Vários endereços podem ser separados por vírgula. Sem esse segredo, a API continua aceitando qualquer origem.
 
 Novas contas precisam de senha com pelo menos 8 caracteres. Contas antigas com senha menor continuam entrando normalmente.
 

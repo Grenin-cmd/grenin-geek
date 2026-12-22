@@ -3,4 +3,4 @@ Allow: /
 Disallow: /supabase/
 Disallow: /server.js
 
-Sitemap: https://grenin-cmd.github.io/grenin-geek/sitemap.xml
+Sitemap: https://greningeek.com.br/sitemap.xml
