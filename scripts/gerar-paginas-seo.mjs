@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SITE_URL = (process.env.SITE_URL || "https://grenin-cmd.github.io/grenin-geek/").replace(/\/?$/, "/");
+const SITE_URL = (process.env.SITE_URL || "https://greningeek.com.br/").replace(/\/?$/, "/");
 const STORE = {
   name: "Grenin Geek Store",
   city: "Cláudio/MG",

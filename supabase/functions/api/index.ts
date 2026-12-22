@@ -5,7 +5,7 @@ const supabase = createClient(
   Deno.env.get("STORE_SERVICE_ROLE_KEY")!
 );
 const cardConditions = new Set(["NM", "SP", "MP", "HP", "DMG"]);
-// Defina ALLOWED_ORIGINS nos segredos da função (ex: "https://grenin-cmd.github.io,http://localhost:3000")
+// Defina ALLOWED_ORIGINS nos segredos da função (ex: "https://greningeek.com.br,https://www.greningeek.com.br,http://localhost:3000")
 // para aceitar chamadas só do site da loja. Sem a variável, qualquer origem é aceita.
 const allowedOrigins = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((origin) => origin.trim()).filter(Boolean);
 const MIN_PASSWORD_LENGTH = 8;
