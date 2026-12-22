@@ -368,6 +368,23 @@
   <img id="lightboxImg" src="" alt="">
 </div>
 
+<div id="alertModal" class="modal-backdrop" aria-hidden="true">
+  <section class="modal-panel alert-panel" role="dialog" aria-modal="true" aria-labelledby="alertTitle">
+    <button class="modal-close" data-close-modal="alertModal" type="button" aria-label="Fechar">✕</button>
+    <div class="modal-heading">
+      <span class="modal-kicker">Produto esgotado</span>
+      <h2 id="alertTitle">Avise-me quando chegar</h2>
+    </div>
+    <form id="alertForm" class="modal-form">
+      <p class="guest-intro">Deixe seu nome e WhatsApp. Assim que <strong id="alertProductName"></strong> voltar ao estoque, a gente te chama.</p>
+      <label>Seu nome<input name="name" required maxlength="80" autocomplete="name"></label>
+      <label>WhatsApp com DDD<input name="phone" required inputmode="tel" placeholder="(37) 99999-9999" autocomplete="tel"></label>
+      <p id="alertMessage" class="form-message"></p>
+      <button class="modal-primary" type="submit">Quero ser avisado</button>
+    </form>
+  </section>
+</div>
+
 <!-- Conta, autenticação e checkout ficam no navegador nesta versão estática. -->
 <div id="accountModal" class="modal-backdrop" aria-hidden="true">
   <section class="modal-panel account-panel" role="dialog" aria-modal="true" aria-labelledby="accountTitle">
@@ -439,12 +456,23 @@
           <span class="admin-access">Acesso restrito</span>
         </div>
         <div class="admin-tabs" role="tablist" aria-label="Seções administrativas">
-          <button class="admin-tab active" type="button" data-admin-tab="products" aria-selected="true">Produtos</button>
+          <button class="admin-tab active" type="button" data-admin-tab="orders" aria-selected="true">Pedidos <span id="ordersBadge" class="admin-tab-badge is-hidden"></span></button>
+          <button class="admin-tab" type="button" data-admin-tab="products" aria-selected="false">Produtos</button>
           <button class="admin-tab" type="button" data-admin-tab="coupons" aria-selected="false">Cupons e estoque</button>
           <button class="admin-tab" type="button" data-admin-tab="customers" aria-selected="false">Clientes</button>
+          <button class="admin-tab" type="button" data-admin-tab="alerts" aria-selected="false">Avisos <span id="alertsBadge" class="admin-tab-badge is-hidden"></span></button>
         </div>
         <p id="adminMessage" class="form-message"></p>
-        <div id="adminProductsView" data-admin-view="products">
+        <div id="adminOrdersView" data-admin-view="orders">
+          <div class="admin-section-heading"><h4>Pedidos</h4><span>ACOMPANHAMENTO</span></div>
+          <p class="admin-help">Mude o status e o cliente vê na conta dele. Cancelar devolve os produtos ao estoque.</p>
+          <div class="admin-coupon-filters" role="tablist" aria-label="Filtrar pedidos">
+            <button class="admin-filter active" type="button" data-order-filter="open">Em aberto</button>
+            <button class="admin-filter" type="button" data-order-filter="all">Todos</button>
+          </div>
+          <div id="adminOrders" class="admin-orders"></div>
+        </div>
+        <div id="adminProductsView" data-admin-view="products" class="is-hidden">
           <div class="admin-section-heading"><h4>Novo produto</h4><span>CADASTRO</span></div>
           <form id="newProductForm" class="admin-form">
           <input name="id" required placeholder="ID único (ex: carta-pokemon-01)">
@@ -459,7 +487,12 @@
           </select>
           <input name="price" type="number" min="0" step="0.01" required placeholder="Preço">
           <input name="stock" type="number" min="0" step="1" required placeholder="Estoque">
-          <input name="image" placeholder="Caminho da imagem (opcional)">
+          <div class="admin-image-field field-wide" data-image-field>
+            <input name="image" placeholder="Foto: envie pelo botão ou cole um link">
+            <label class="admin-upload-button">📷 Enviar foto<input type="file" accept="image/*" data-image-upload hidden></label>
+            <img class="admin-image-preview is-hidden" alt="">
+            <small class="admin-upload-status" aria-live="polite"></small>
+          </div>
           <input name="desc" class="field-wide" placeholder="Descrição (opcional)">
           <label id="newCardConditionField" class="admin-condition-field field-wide is-hidden">
             Conservação da carta
@@ -508,6 +541,11 @@
             <button class="modal-primary" type="submit">Buscar</button>
           </form>
           <div id="customerResult"></div>
+        </div>
+        <div id="adminAlertsView" data-admin-view="alerts" class="is-hidden">
+          <div class="admin-section-heading"><h4>Me avise quando chegar</h4><span>AVISOS</span></div>
+          <p class="admin-help">Clientes que pediram aviso de produtos esgotados. Quando o produto voltar ao estoque, clique em <strong>Avisar no WhatsApp</strong>.</p>
+          <div id="adminAlerts" class="admin-alerts"></div>
         </div>
       </section>
       </div>

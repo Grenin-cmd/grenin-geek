@@ -43,10 +43,11 @@ No painel do Supabase:
 7. Execute `supabase/migrations/008_login_attempts_and_text_fixes.sql` para ativar o bloqueio de tentativas de login (5 senhas erradas = 15 minutos de espera) e corrigir textos dos produtos.
 8. Execute `supabase/migrations/009_guest_checkout.sql` para liberar a compra sem cadastro (retirada na loja com nome e WhatsApp).
 9. Execute `supabase/migrations/010_password_reset.sql` para ativar a recuperação de senha (senha temporária e troca obrigatória).
-10. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
-11. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
-12. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
-13. Faça commit e aguarde o GitHub Pages atualizar.
+10. Execute `supabase/migrations/011_order_status_alerts_images.sql` para ativar o status dos pedidos, o "Me avise quando chegar" e a pasta de fotos `product-images` no Storage.
+11. Abra **Edge Functions** e publique a função `api` com o conteúdo atualizado de `supabase/functions/api/index.ts`.
+12. Nas configurações da função, desative **JWT verification** / **Verify JWT**, pois o login da loja usa CPF e senha próprios.
+13. Troque `SEU_PROJECT_REF` no `index.html` pelo identificador do seu projeto.
+14. Faça commit e aguarde o GitHub Pages atualizar.
 
 O arquivo `supabase/config.toml` também registra `verify_jwt = false` para deploy feito pela CLI.
 
@@ -59,6 +60,12 @@ Novas contas precisam de senha com pelo menos 8 caracteres. Contas antigas com s
 ## Compra sem cadastro
 
 Clientes sem conta podem finalizar pedidos de **retirada na loja** informando só nome e WhatsApp. Para envio, o site pede que a pessoa entre ou crie a conta, porque o endereço é necessário. Cupons de uso único por conta (como o SUSTO10) também exigem login. Para evitar reservas falsas de estoque, cada WhatsApp pode fazer até 3 pedidos sem cadastro por dia, e a loja aceita no máximo 15 pedidos sem cadastro por hora. Os pedidos ficam na tabela `orders` com `guest_name` e `guest_phone` preenchidos.
+
+## Pedidos, avisos e fotos no painel
+
+- **Pedidos**: primeira aba do painel. Pedidos novos ficam em destaque e o número aparece na aba (atualiza a cada minuto). Mude o status (Recebido → Separando → Pronto para retirar / Enviado → Entregue) e o cliente vê na conta dele. **Cancelado** devolve os produtos ao estoque, libera cupom de uso único e não pode ser desfeito.
+- **Avisos**: clientes que clicaram em "Avise-me quando chegar" num produto esgotado. Quando o produto volta ao estoque, ele sobe para o topo com o selo "Chegou!"; clique em **Avisar no WhatsApp** e a mensagem já vai pronta com o link do produto.
+- **Fotos**: no cadastro ou em "Editar dados do produto", clique em **📷 Enviar foto**. O site reduz a foto no próprio celular/computador e guarda no Storage do Supabase; depois é só clicar em Salvar.
 
 ## Recuperar senha
 

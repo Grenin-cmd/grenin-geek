@@ -237,7 +237,7 @@ function productPage(product, all, categoriesWithProducts) {
 
   let mainAction;
   if (product.stock <= 0) {
-    mainAction = `<a class="btn-primary" href="${whatsapp(`Olá! Gostaria de ser avisado(a) quando o produto ${product.name} estiver disponível novamente.`)}" target="_blank" rel="noopener">Avise-me quando chegar</a>`;
+    mainAction = `<a class="btn-primary" href="../?avise=${encodeURIComponent(product.id)}#catalogo">Avise-me quando chegar</a>`;
   } else {
     mainAction = `<a class="btn-primary" href="../?add=${encodeURIComponent(product.id)}#catalogo">${product.is_preorder ? "Pré-encomendar" : "Adicionar ao carrinho"}</a>`;
   }
