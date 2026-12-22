@@ -987,7 +987,7 @@ async function renderAdminAlerts(){
           </div>
           <ul>${people.map((alert) => {
             const firstName = String(alert.name).split(" ")[0];
-            const text = `Olá, ${firstName}! Aqui é da Grenin Geek Store. O produto ${product.name} que você pediu para ser avisado(a) chegou! Garanta o seu: https://grenin-cmd.github.io/grenin-geek/produto/${productPageId(alert.product_id)}.html`;
+            const text = `Olá, ${firstName}! Aqui é da Grenin Geek Store. O produto ${product.name} que você pediu para ser avisado(a) chegou! Garanta o seu: https://greningeek.com.br/produto/${productPageId(alert.product_id)}.html`;
             return `<li data-stock-alert="${alert.id}">
                 <span><strong>${escapeHTML(alert.name)}</strong><small>${escapeHTML(formatPhone(alert.phone))} · pediu em ${new Date(alert.created_at).toLocaleDateString("pt-BR")}</small></span>
                 ${available ? `<a class="admin-order-whats" href="${whatsappTo(alert.phone, text)}" target="_blank" rel="noopener" data-alert-notify>Avisar no WhatsApp</a>` : ""}
@@ -1149,8 +1149,8 @@ async function loadHomeContent(){
       eventStatus: "https://schema.org/EventScheduled",
       eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
       location: { "@type": "Place", name: "Grenin Geek Store", address: { "@type": "PostalAddress", streetAddress: "Rua Argentina, 54 - Novo Mundo", addressLocality: "Cláudio", addressRegion: "MG", addressCountry: "BR" } },
-      organizer: { "@type": "Organization", name: "Grenin Geek Store", url: "https://grenin-cmd.github.io/grenin-geek/" },
-      offers: { "@type": "Offer", price: event.price || 0, priceCurrency: "BRL", availability: "https://schema.org/InStock", url: "https://grenin-cmd.github.io/grenin-geek/#eventos" }
+      organizer: { "@type": "Organization", name: "Grenin Geek Store", url: "https://greningeek.com.br/" },
+      offers: { "@type": "Offer", price: event.price || 0, priceCurrency: "BRL", availability: "https://schema.org/InStock", url: "https://greningeek.com.br/#eventos" }
     }))).replace(/</g, "\\u003c");
     document.head.appendChild(script);
   }
