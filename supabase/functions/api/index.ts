@@ -12,6 +12,9 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCK_MINUTES = 15;
 const TEMP_PASSWORD_HOURS = 24;
+const orderStatuses = new Set(["novo", "separando", "pronto", "enviado", "entregue", "cancelado"]);
+const imageTypes: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 let corsHeaders: Record<string, string> = {};
 function setCors(request: Request) {
   const origin = request.headers.get("Origin") || "";
@@ -141,6 +144,28 @@ Deno.serve(async (request) => {
       return json({ orderId }, 201);
     }
 
+    // "Me avise quando chegar": qualquer visitante pode pedir aviso de um produto esgotado.
+    if (path === "stock-alerts" && request.method === "POST") {
+      const productId = String(body.productId || "").slice(0, 80);
+      const name = String(body.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
+      const phone = String(body.phone || "").replace(/\D/g, "").slice(0, 13);
+      if (name.length < 2) return json({ error: "Digite seu nome." }, 400);
+      if (phone.length < 10) return json({ error: "Digite um WhatsApp com DDD." }, 400);
+      const { data: product } = await supabase.from("products").select("id,stock,active").eq("id", productId).maybeSingle();
+      if (!product || !product.active) return json({ error: "Produto não encontrado." }, 404);
+      if (Number(product.stock) > 0) return json({ error: "Este produto já está disponível. É só adicionar ao carrinho!" }, 400);
+      const dayAgo = new Date(Date.now() - 86400000).toISOString();
+      const hourAgo = new Date(Date.now() - 3600000).toISOString();
+      const [{ count: phoneCount }, { count: hourCount }] = await Promise.all([
+        supabase.from("stock_alerts").select("id", { count: "exact", head: true }).eq("phone", phone).gte("created_at", dayAgo),
+        supabase.from("stock_alerts").select("id", { count: "exact", head: true }).gte("created_at", hourAgo)
+      ]);
+      if ((phoneCount || 0) >= 10 || (hourCount || 0) >= 60) return json({ error: "Muitos pedidos de aviso agora. Tente de novo mais tarde ou fale com a gente pelo WhatsApp." }, 429);
+      const { error } = await supabase.from("stock_alerts").insert({ product_id: productId, name, phone });
+      if (error && error.code !== "23505") throw error;
+      return json({ success: true }, 201);
+    }
+
     const user = await authenticate(request);
     if (["me", "orders"].some((item) => path === item || path.startsWith(`${item}/`)) && !user || path.startsWith("admin/") && !user) return json({ error: "Faça login para continuar." }, 401);
     if (path.startsWith("admin/") && user.role !== "admin") return json({ error: "Acesso restrito ao administrador." }, 403);
@@ -197,7 +222,7 @@ Deno.serve(async (request) => {
       return json({ code: coupon.code, percent: Number(coupon.percent_off), description: coupon.description, singleUse: coupon.single_use });
     }
     if (path === "orders" && request.method === "GET") {
-      const { data: orders, error } = await supabase.from("orders").select("id,delivery,total,created_at,order_items(name:product_name,quantity)").eq("user_id", user.id).order("id", { ascending: false });
+      const { data: orders, error } = await supabase.from("orders").select("id,delivery,total,status,created_at,order_items(name:product_name,quantity)").eq("user_id", user.id).order("id", { ascending: false });
       if (error) throw error;
       return json(orders?.map((order) => ({ ...order, total: Number(order.total), date: new Date(order.created_at).toLocaleDateString("pt-BR"), items: order.order_items })) || []);
     }
@@ -254,6 +279,64 @@ Deno.serve(async (request) => {
       if (error?.code === "23503") return json({ error: "Este cupom já foi utilizado e não pode ser removido. Desative-o para impedir novos usos." }, 409);
       if (error || !data) return json({ error: "Cupom não encontrado." }, 404);
       return json({ success: true });
+    }
+
+    // Pedidos: lista para o painel e mudança de status (cancelar devolve o estoque).
+    if (path === "admin/orders" && request.method === "GET") {
+      const status = new URL(request.url).searchParams.get("status") || "";
+      let query = supabase.from("orders").select("id,delivery,total,status,coupon_code,discount_amount,created_at,guest_name,guest_phone,users(name,cpf,cep,street,number,neighborhood,complement),order_items(name:product_name,quantity,unit_price)").order("id", { ascending: false }).limit(100);
+      if (status === "open") query = query.in("status", ["novo", "separando", "pronto"]);
+      else if (orderStatuses.has(status)) query = query.eq("status", status);
+      const [{ data, error }, { count: newCount }] = await Promise.all([
+        query,
+        supabase.from("orders").select("id", { count: "exact", head: true }).eq("status", "novo")
+      ]);
+      if (error) throw error;
+      return json({
+        newCount: newCount || 0,
+        orders: (data || []).map((order: Record<string, unknown>) => ({ ...order, total: Number(order.total), discount_amount: Number(order.discount_amount || 0) }))
+      });
+    }
+    const adminOrderId = path.match(/^admin\/orders\/(\d+)$/)?.[1];
+    if (adminOrderId && request.method === "PATCH") {
+      const status = String(body.status || "");
+      if (!orderStatuses.has(status)) return json({ error: "Status inválido." }, 400);
+      const { data, error } = await supabase.rpc("set_order_status", { p_order_id: Number(adminOrderId), p_status: status });
+      if (error) return json({ error: error.message }, 400);
+      return json({ status: data });
+    }
+
+    // Avisos de estoque pendentes.
+    if (path === "admin/stock-alerts" && request.method === "GET") {
+      const { data, error } = await supabase.from("stock_alerts").select("id,name,phone,created_at,product_id,products(name,stock)").is("notified_at", null).order("created_at");
+      if (error) throw error;
+      return json(data || []);
+    }
+    const stockAlertId = path.match(/^admin\/stock-alerts\/(\d+)(\/notified)?$/);
+    if (stockAlertId && stockAlertId[2] && request.method === "POST") {
+      const { error } = await supabase.from("stock_alerts").update({ notified_at: new Date().toISOString() }).eq("id", Number(stockAlertId[1]));
+      if (error) throw error;
+      return json({ success: true });
+    }
+    if (stockAlertId && !stockAlertId[2] && request.method === "DELETE") {
+      const { error } = await supabase.from("stock_alerts").delete().eq("id", Number(stockAlertId[1]));
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    // Foto enviada pelo painel (o navegador já reduz o tamanho antes de mandar).
+    if (path === "admin/images" && request.method === "POST") {
+      const contentType = String(body.contentType || "");
+      const extension = imageTypes[contentType];
+      if (!extension || typeof body.data !== "string") return json({ error: "Envie uma foto JPG, PNG ou WEBP." }, 400);
+      let bytes: Uint8Array;
+      try { bytes = base64ToBytes(body.data); } catch { return json({ error: "Arquivo de imagem inválido." }, 400); }
+      if (bytes.length > MAX_IMAGE_BYTES) return json({ error: "A foto ficou grande demais (máximo 3 MB)." }, 400);
+      const fileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+      const { error } = await supabase.storage.from("product-images").upload(fileName, bytes, { contentType, upsert: false });
+      if (error) return json({ error: "Não foi possível salvar a foto. Confira se a migration 011 foi executada." }, 500);
+      const { data } = supabase.storage.from("product-images").getPublicUrl(fileName);
+      return json({ url: data.publicUrl }, 201);
     }
 
     if (path === "admin/products" && request.method === "GET") {

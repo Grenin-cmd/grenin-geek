@@ -1,4 +1,6 @@
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const express = require("express");
 const { Pool } = require("pg");
 
@@ -60,6 +62,8 @@ async function initializeDatabase() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_name TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_phone TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'novo';
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS order_items (
       id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES orders(id),
       product_id TEXT NOT NULL, product_name TEXT NOT NULL, quantity INTEGER NOT NULL, unit_price NUMERIC(10, 2) NOT NULL
@@ -81,6 +85,11 @@ async function initializeDatabase() {
       order_id BIGINT NOT NULL UNIQUE REFERENCES orders(id), redeemed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (coupon_code, user_id)
     );
+    CREATE TABLE IF NOT EXISTS stock_alerts (
+      id BIGSERIAL PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, phone TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), notified_at TIMESTAMPTZ
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS stock_alerts_pending_unique ON stock_alerts (product_id, phone) WHERE notified_at IS NULL;
   `);
   await database.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS is_preorder BOOLEAN NOT NULL DEFAULT FALSE");
   await database.query("UPDATE coupons SET percent_off = 0.10, description = '10% de desconto, uso único por conta, sem data de validade.', single_use = TRUE, starts_at = NOW(), expires_at = NULL WHERE code = 'SUSTO10'");
@@ -110,7 +119,10 @@ app.use((request, response, next) => {
   if (request.method === "OPTIONS") return response.sendStatus(204);
   next();
 });
-app.use(express.json({ limit: "100kb" }));
+// Fotos do painel chegam em base64 e precisam de um limite maior que o resto da API.
+const smallJson = express.json({ limit: "100kb" });
+const imageJson = express.json({ limit: "5mb" });
+app.use((request, response, next) => (request.path === "/api/admin/images" ? imageJson : smallJson)(request, response, next));
 app.use(express.static(__dirname, { setHeaders: (response) => response.setHeader("Cache-Control", "no-store") }));
 
 function normalizeCpf(value) { return String(value || "").replace(/\D/g, ""); }
@@ -319,7 +331,7 @@ app.post("/api/admin/users/:id/reset-password", adminAuth, async (request, respo
 });
 app.get("/api/orders", auth, async (request, response, next) => {
   try {
-    const orders = (await database.query("SELECT id, delivery, total, TO_CHAR(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS date FROM orders WHERE user_id = $1 ORDER BY id DESC", [request.user.id])).rows;
+    const orders = (await database.query("SELECT id, delivery, total, status, TO_CHAR(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') AS date FROM orders WHERE user_id = $1 ORDER BY id DESC", [request.user.id])).rows;
     const items = orders.length ? (await database.query("SELECT order_id, product_name AS name, quantity FROM order_items WHERE order_id = ANY($1::bigint[])", [orders.map((order) => order.id)])).rows : [];
     response.json(orders.map((order) => ({ ...order, total: Number(order.total), items: items.filter((item) => String(item.order_id) === String(order.id)) })));
   } catch (error) { next(error); }
@@ -406,6 +418,92 @@ async function placeOrder(request, response, user, guest) {
     response.status(400).json({ error: error.message });
   } finally { client.release(); }
 }
+// ---------- Status do pedido ----------
+const ORDER_STATUSES = ["novo", "separando", "pronto", "enviado", "entregue", "cancelado"];
+app.get("/api/admin/orders", adminAuth, async (request, response, next) => {
+  try {
+    const status = String(request.query.status || "");
+    const where = status === "open" ? "WHERE o.status IN ('novo', 'separando', 'pronto')" : ORDER_STATUSES.includes(status) ? "WHERE o.status = $1" : "";
+    const params = ORDER_STATUSES.includes(status) ? [status] : [];
+    const orders = (await database.query(`SELECT o.id, o.delivery, o.total, o.status, o.coupon_code, o.discount_amount, o.created_at, o.guest_name, o.guest_phone,
+        CASE WHEN u.id IS NULL THEN NULL ELSE json_build_object('name', u.name, 'cpf', u.cpf, 'cep', u.cep, 'street', u.street, 'number', u.number, 'neighborhood', u.neighborhood, 'complement', u.complement) END AS users
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id ${where} ORDER BY o.id DESC LIMIT 100`, params)).rows;
+    const items = orders.length ? (await database.query("SELECT order_id, product_name AS name, quantity, unit_price FROM order_items WHERE order_id = ANY($1::bigint[])", [orders.map((order) => order.id)])).rows : [];
+    const newCount = Number((await database.query("SELECT COUNT(*) FROM orders WHERE status = 'novo'")).rows[0].count);
+    response.json({ newCount, orders: orders.map((order) => ({ ...order, total: Number(order.total), discount_amount: Number(order.discount_amount || 0), order_items: items.filter((item) => String(item.order_id) === String(order.id)).map((item) => ({ name: item.name, quantity: item.quantity, unit_price: Number(item.unit_price) })) })) });
+  } catch (error) { next(error); }
+});
+app.patch("/api/admin/orders/:id", adminAuth, async (request, response, next) => {
+  const status = String(request.body.status || "");
+  if (!ORDER_STATUSES.includes(status)) return response.status(400).json({ error: "Status inválido." });
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const current = (await client.query("SELECT status FROM orders WHERE id = $1 FOR UPDATE", [Number(request.params.id) || 0])).rows[0];
+    if (!current) throw new Error("Pedido não encontrado.");
+    if (current.status === "cancelado") throw new Error("Este pedido já foi cancelado e não pode mudar de status.");
+    if (current.status !== status) {
+      if (status === "cancelado") {
+        await client.query("UPDATE products p SET stock = p.stock + i.quantity FROM (SELECT product_id, SUM(quantity) AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) i WHERE p.id = i.product_id", [request.params.id]);
+        await client.query("DELETE FROM coupon_redemptions WHERE order_id = $1", [request.params.id]);
+      }
+      await client.query("UPDATE orders SET status = $1, status_updated_at = NOW() WHERE id = $2", [status, request.params.id]);
+    }
+    await client.query("COMMIT");
+    response.json({ status });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    response.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+// ---------- Me avise quando chegar ----------
+app.post("/api/stock-alerts", async (request, response, next) => {
+  try {
+    const productId = String(request.body.productId || "").slice(0, 80);
+    const name = String(request.body.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
+    const phone = String(request.body.phone || "").replace(/\D/g, "").slice(0, 13);
+    if (name.length < 2) return response.status(400).json({ error: "Digite seu nome." });
+    if (phone.length < 10) return response.status(400).json({ error: "Digite um WhatsApp com DDD." });
+    const product = (await database.query("SELECT stock, active FROM products WHERE id = $1", [productId])).rows[0];
+    if (!product || !product.active) return response.status(404).json({ error: "Produto não encontrado." });
+    if (Number(product.stock) > 0) return response.status(400).json({ error: "Este produto já está disponível. É só adicionar ao carrinho!" });
+    const counts = (await database.query("SELECT COUNT(*) FILTER (WHERE phone = $1 AND created_at > NOW() - INTERVAL '1 day') AS phone_count, COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour') AS hour_count FROM stock_alerts", [phone])).rows[0];
+    if (Number(counts.phone_count) >= 10 || Number(counts.hour_count) >= 60) return response.status(429).json({ error: "Muitos pedidos de aviso agora. Tente de novo mais tarde ou fale com a gente pelo WhatsApp." });
+    await database.query("INSERT INTO stock_alerts (product_id, name, phone) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [productId, name, phone]);
+    response.status(201).json({ success: true });
+  } catch (error) { next(error); }
+});
+app.get("/api/admin/stock-alerts", adminAuth, async (request, response, next) => {
+  try {
+    const rows = (await database.query("SELECT a.id, a.name, a.phone, a.created_at, a.product_id, json_build_object('name', p.name, 'stock', p.stock) AS products FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.notified_at IS NULL ORDER BY a.created_at")).rows;
+    response.json(rows);
+  } catch (error) { next(error); }
+});
+app.post("/api/admin/stock-alerts/:id/notified", adminAuth, async (request, response, next) => {
+  try { await database.query("UPDATE stock_alerts SET notified_at = NOW() WHERE id = $1", [Number(request.params.id) || 0]); response.json({ success: true }); } catch (error) { next(error); }
+});
+app.delete("/api/admin/stock-alerts/:id", adminAuth, async (request, response, next) => {
+  try { await database.query("DELETE FROM stock_alerts WHERE id = $1", [Number(request.params.id) || 0]); response.json({ success: true }); } catch (error) { next(error); }
+});
+
+// ---------- Foto pelo painel (local: salva em uploads/produtos) ----------
+const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+app.post("/api/admin/images", adminAuth, async (request, response, next) => {
+  try {
+    const extension = IMAGE_TYPES[String(request.body.contentType || "")];
+    if (!extension || typeof request.body.data !== "string") return response.status(400).json({ error: "Envie uma foto JPG, PNG ou WEBP." });
+    const bytes = Buffer.from(request.body.data, "base64");
+    if (!bytes.length) return response.status(400).json({ error: "Arquivo de imagem inválido." });
+    if (bytes.length > 3 * 1024 * 1024) return response.status(400).json({ error: "A foto ficou grande demais (máximo 3 MB)." });
+    const folder = path.join(__dirname, "uploads", "produtos");
+    await fs.promises.mkdir(folder, { recursive: true });
+    const fileName = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${extension}`;
+    await fs.promises.writeFile(path.join(folder, fileName), bytes);
+    response.status(201).json({ url: `uploads/produtos/${fileName}` });
+  } catch (error) { next(error); }
+});
+
 app.post("/api/orders", auth, (request, response) => placeOrder(request, response, request.user, null));
 app.post("/api/orders/guest", (request, response) => {
   request.body.delivery = "pickup";

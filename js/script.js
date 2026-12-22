@@ -276,10 +276,7 @@ binder.addEventListener("click", (e) => {
   const notifyBtn = e.target.closest("[data-notify-id]");
   if(notifyBtn){
     const product = PRODUCTS_BY_ID[notifyBtn.dataset.notifyId];
-    if(product){
-      const message = `Olá! Gostaria de ser avisado(a) quando o produto ${product.name} estiver disponível novamente.`;
-      window.open(whatsappLink(message), "_blank", "noopener");
-    }
+    if(product) openStockAlert(product);
     return;
   }
   const btn = e.target.closest(".btn-cart");
@@ -416,12 +413,13 @@ async function renderAccount(){
     return;
   }
   orderHistory.innerHTML = orders.length ? orders.slice().reverse().map((order) => `
-    <article class="order-card"><div><strong>Pedido #${order.id}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${escapeHTML(item.name)}`).join(" · ")}</p></article>
+    <article class="order-card"><div><strong>Pedido #${order.id} ${orderStatusBadge(order.status, order.delivery)}</strong><small>${order.date} · ${order.delivery === "shipping" ? "Envio" : "Retirada"}</small></div><b>${formatBRL(order.total)}</b><p>${order.items.map((item) => `${item.quantity}x ${escapeHTML(item.name)}`).join(" · ")}</p></article>
   `).join("") : `<p class="empty-history">Você ainda não fez nenhuma compra.</p>`;
   adminPanel.classList.toggle("is-hidden", !user.isAdmin);
   if(user.isAdmin){
-    await renderAdminProducts();
-    if(!adminCouponsView.classList.contains("is-hidden")) await renderAdminCoupons();
+    await renderAdminView(currentAdminView);
+    refreshAdminBadges();
+    startAdminRefresh();
   }
 }
 
@@ -445,7 +443,13 @@ async function renderAdminProducts(){
           <div class="admin-edit-fields">
             <label>Nome<input data-admin-name required value="${escapeHTML(product.name)}"></label>
             <label>Categoria<select data-admin-category>${renderCategoryOptions(product.category)}</select></label>
-            <label>Imagem<input data-admin-image value="${escapeHTML(product.image || "")}" placeholder="URL ou caminho da imagem"></label>
+            <div class="admin-image-field" data-image-field>
+              <span class="admin-image-label">Foto</span>
+              <input data-admin-image value="${escapeHTML(product.image || "")}" placeholder="Envie pelo botão ou cole um link">
+              <label class="admin-upload-button">📷 Trocar foto<input type="file" accept="image/*" data-image-upload hidden></label>
+              <img class="admin-image-preview ${product.image ? "" : "is-hidden"}" src="${escapeHTML(product.image || "")}" alt="">
+              <small class="admin-upload-status" aria-live="polite"></small>
+            </div>
             <label class="field-wide">Descrição<textarea data-admin-desc rows="3">${escapeHTML(product.desc || "")}</textarea></label>
             <label class="admin-active-toggle"><input data-admin-active type="checkbox" ${product.active ? "checked" : ""}> Disponível no site</label>
             <label data-admin-condition-field class="admin-condition-field ${product.category === "cartas" ? "" : "is-hidden"}">
@@ -513,11 +517,13 @@ async function renderAdminProducts(){
         button.setAttribute("aria-selected", String(selected));
       });
       const selectedView = tab.dataset.adminTab;
+      currentAdminView = selectedView;
       adminPanel.querySelectorAll("[data-admin-view]").forEach((view) => {
         view.classList.toggle("is-hidden", view.dataset.adminView !== selectedView);
       });
       setMessage(adminMessage, "", "");
       if(selectedView === "customers") customerSearchForm.querySelector("input").focus();
+      if(selectedView !== "coupons") await renderAdminView(selectedView);
       if(selectedView === "coupons"){
         await renderAdminCoupons();
         if(!adminInventoryTimer){
@@ -603,6 +609,8 @@ newProductForm.addEventListener("submit", async (event) => {
     product.condition = product.category === "cartas" ? data.get("condition") : null;
     await apiRequest("/admin/products", { method: "POST", body: JSON.stringify(product) });
     newProductForm.reset();
+    newProductForm.querySelector(".admin-image-preview").classList.add("is-hidden");
+    newProductForm.querySelector(".admin-upload-status").textContent = "";
     syncNewProductCondition();
     setMessage(adminMessage, "Produto adicionado.", "success");
     await loadProducts();
@@ -767,6 +775,309 @@ document.getElementById("logoutButton").addEventListener("click", () => {
   localStorage.removeItem(SESSION_TOKEN_KEY);
   hidePasswordForm();
   renderAccount();
+});
+
+// ---------- Status do pedido ----------
+const ORDER_STATUS = {
+  novo: { label: "Recebido", className: "is-new" },
+  separando: { label: "Separando", className: "is-progress" },
+  pronto: { label: "Pronto para retirar", className: "is-ready" },
+  enviado: { label: "Enviado", className: "is-ready" },
+  entregue: { label: "Entregue", className: "is-done" },
+  cancelado: { label: "Cancelado", className: "is-cancelled" }
+};
+function orderStatusLabel(status, delivery){
+  if(status === "pronto" && delivery === "shipping") return "Pronto para envio";
+  return (ORDER_STATUS[status] || ORDER_STATUS.novo).label;
+}
+function orderStatusBadge(status, delivery){
+  const info = ORDER_STATUS[status] || ORDER_STATUS.novo;
+  return `<span class="order-status ${info.className}">${escapeHTML(orderStatusLabel(status || "novo", delivery))}</span>`;
+}
+function whatsappTo(phone, message){
+  const digits = String(phone || "").replace(/\D/g, "");
+  const full = digits.length <= 11 ? "55" + digits : digits;
+  return "https://wa.me/" + full + "?text=" + encodeURIComponent(message);
+}
+
+let currentAdminView = "orders";
+let adminOrderFilter = "open";
+let adminRefreshTimer = null;
+
+async function renderAdminView(view){
+  if(view === "orders") return renderAdminOrders();
+  if(view === "products") return renderAdminProducts();
+  if(view === "coupons") return renderAdminCoupons();
+  if(view === "alerts") return renderAdminAlerts();
+}
+
+function setTabBadge(element, count){
+  element.textContent = count > 0 ? String(count) : "";
+  element.classList.toggle("is-hidden", !(count > 0));
+}
+
+// Atualiza os números nas abas (pedidos novos e avisos prontos para mandar).
+async function refreshAdminBadges(){
+  if(!currentUser()?.isAdmin) return;
+  try {
+    const [orders, alerts] = await Promise.all([apiRequest("/admin/orders?status=novo"), apiRequest("/admin/stock-alerts")]);
+    setTabBadge(document.getElementById("ordersBadge"), orders.newCount);
+    setTabBadge(document.getElementById("alertsBadge"), alerts.filter((alert) => Number(alert.products?.stock) > 0).length);
+  } catch(error) { /* sem conexão: tenta de novo no próximo ciclo */ }
+}
+
+function startAdminRefresh(){
+  if(adminRefreshTimer) return;
+  adminRefreshTimer = window.setInterval(() => {
+    if(!currentUser()?.isAdmin || !accountModal.classList.contains("active")) return;
+    refreshAdminBadges();
+    if(currentAdminView === "orders") renderAdminOrders().catch(() => {});
+  }, 60000);
+}
+
+const adminOrders = document.getElementById("adminOrders");
+async function renderAdminOrders(){
+  try {
+    const result = await apiRequest(adminOrderFilter === "open" ? "/admin/orders?status=open" : "/admin/orders");
+    setTabBadge(document.getElementById("ordersBadge"), result.newCount);
+    if(!result.orders.length){
+      adminOrders.innerHTML = `<p class="empty-history">${adminOrderFilter === "open" ? "Nenhum pedido em aberto. 🎉" : "Nenhum pedido ainda."}</p>`;
+      return;
+    }
+    adminOrders.innerHTML = result.orders.map((order) => {
+      const customer = order.users;
+      const isGuest = !customer;
+      const name = isGuest ? order.guest_name : customer.name;
+      const when = new Date(order.created_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      const contact = isGuest
+        ? `<small>Sem cadastro · WhatsApp ${escapeHTML(formatPhone(order.guest_phone || ""))}</small>`
+        : `<small>CPF ${escapeHTML(formatCpf(customer.cpf))}</small>`;
+      const address = order.delivery === "shipping" && customer
+        ? `<small class="admin-order-address">📦 Envio: ${escapeHTML(customer.street)}, ${escapeHTML(customer.number)}${customer.complement ? " (" + escapeHTML(customer.complement) + ")" : ""} · ${escapeHTML(customer.neighborhood)} · CEP ${escapeHTML(customer.cep)}</small>`
+        : `<small class="admin-order-address">🏪 Retirada na loja</small>`;
+      const items = (order.order_items || []).map((item) => `<li>${item.quantity}x ${escapeHTML(item.name)}</li>`).join("");
+      const coupon = order.coupon_code ? ` · cupom ${escapeHTML(order.coupon_code)} (−${formatBRL(order.discount_amount)})` : "";
+      const cancelled = order.status === "cancelado";
+      const options = Object.keys(ORDER_STATUS).map((key) => `<option value="${key}" ${key === order.status ? "selected" : ""}>${escapeHTML(orderStatusLabel(key, order.delivery))}</option>`).join("");
+      const firstName = String(name || "").split(" ")[0];
+      const whatsButton = isGuest && order.guest_phone
+        ? `<a class="admin-order-whats" href="${whatsappTo(order.guest_phone, `Olá, ${firstName}! Aqui é da Grenin Geek Store sobre o seu pedido #${order.id}.`)}" target="_blank" rel="noopener">WhatsApp</a>`
+        : "";
+      return `<article class="admin-order ${order.status === "novo" ? "is-new" : ""} ${cancelled ? "is-cancelled" : ""}" data-admin-order="${order.id}" data-status="${order.status}">
+          <div class="admin-order-head"><strong>Pedido #${order.id}</strong>${orderStatusBadge(order.status, order.delivery)}<small>${escapeHTML(when)}</small></div>
+          <div class="admin-order-customer"><strong>${escapeHTML(name || "-")}</strong>${contact}${address}</div>
+          <ul class="admin-order-items">${items}</ul>
+          <div class="admin-order-foot">
+            <b>${formatBRL(order.total)}</b><small>${coupon}</small>
+            ${whatsButton}
+            ${cancelled ? "" : `<label class="admin-order-status">Status<select data-order-status>${options}</select></label>`}
+          </div>
+        </article>`;
+    }).join("");
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+
+adminOrders.addEventListener("change", async (event) => {
+  const select = event.target.closest("[data-order-status]");
+  if(!select) return;
+  const card = select.closest("[data-admin-order]");
+  const status = select.value;
+  if(status === "cancelado" && !confirm(`Cancelar o pedido #${card.dataset.adminOrder}?\n\nOs produtos voltam para o estoque e isso não pode ser desfeito.`)){
+    select.value = card.dataset.status;
+    return;
+  }
+  select.disabled = true;
+  try {
+    await apiRequest(`/admin/orders/${card.dataset.adminOrder}`, { method: "PATCH", body: JSON.stringify({ status }) });
+    setMessage(adminMessage, `Pedido #${card.dataset.adminOrder}: ${orderStatusLabel(status)}.`, "success");
+    await renderAdminOrders();
+    if(status === "cancelado") loadProducts().then(renderProducts).catch(() => {});
+  } catch(error) {
+    select.value = card.dataset.status;
+    select.disabled = false;
+    setMessage(adminMessage, error.message, "error");
+  }
+});
+document.querySelectorAll("[data-order-filter]").forEach((button) => {
+  button.addEventListener("click", () => {
+    adminOrderFilter = button.dataset.orderFilter;
+    document.querySelectorAll("[data-order-filter]").forEach((item) => item.classList.toggle("active", item === button));
+    renderAdminOrders();
+  });
+});
+
+// ---------- Me avise quando chegar ----------
+const alertModal = document.getElementById("alertModal");
+const alertForm = document.getElementById("alertForm");
+const alertMessage = document.getElementById("alertMessage");
+let alertProduct = null;
+
+function openStockAlert(product){
+  if(!productsFromApi){
+    window.open(whatsappLink(`Olá! Gostaria de ser avisado(a) quando o produto ${product.name} estiver disponível novamente.`), "_blank", "noopener");
+    return;
+  }
+  alertProduct = product;
+  document.getElementById("alertProductName").textContent = product.name;
+  setMessage(alertMessage, "", "");
+  alertForm.querySelector("button[type=submit]").disabled = false;
+  const nameInput = alertForm.querySelector('[name="name"]');
+  const phoneInput = alertForm.querySelector('[name="phone"]');
+  const saved = readGuest();
+  if(!nameInput.value) nameInput.value = currentUser()?.name || saved.name || "";
+  if(!phoneInput.value && saved.phone) phoneInput.value = formatPhone(saved.phone);
+  openModal(alertModal);
+  (nameInput.value ? phoneInput : nameInput).focus();
+}
+
+alertForm.querySelector('[name="phone"]').addEventListener("input", (event) => {
+  event.target.value = formatPhone(event.target.value);
+});
+alertForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if(!alertProduct) return;
+  const name = alertForm.querySelector('[name="name"]').value.trim();
+  const phone = alertForm.querySelector('[name="phone"]').value.replace(/\D/g, "");
+  if(phone.length < 10 || phone.length > 11){
+    setMessage(alertMessage, "Digite um WhatsApp com DDD, só números.", "error");
+    return;
+  }
+  const button = alertForm.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await apiRequest("/stock-alerts", { method: "POST", body: JSON.stringify({ productId: alertProduct.id, name, phone }) });
+    saveGuest({ ...readGuest(), name, phone });
+    setMessage(alertMessage, "Pronto! Você vai receber uma mensagem no WhatsApp quando chegar. 🙌", "success");
+  } catch(error) {
+    button.disabled = false;
+    setMessage(alertMessage, error.message, "error");
+  }
+});
+
+const adminAlerts = document.getElementById("adminAlerts");
+async function renderAdminAlerts(){
+  try {
+    const alerts = await apiRequest("/admin/stock-alerts");
+    setTabBadge(document.getElementById("alertsBadge"), alerts.filter((alert) => Number(alert.products?.stock) > 0).length);
+    if(!alerts.length){
+      adminAlerts.innerHTML = `<p class="empty-history">Nenhum pedido de aviso pendente.</p>`;
+      return;
+    }
+    const groups = new Map();
+    alerts.forEach((alert) => {
+      if(!groups.has(alert.product_id)) groups.set(alert.product_id, { product: alert.products || {}, people: [] });
+      groups.get(alert.product_id).people.push(alert);
+    });
+    const sorted = [...groups.values()].sort((a, b) => (Number(b.product.stock) > 0) - (Number(a.product.stock) > 0) || b.people.length - a.people.length);
+    adminAlerts.innerHTML = sorted.map(({ product, people }) => {
+      const available = Number(product.stock) > 0;
+      return `<article class="admin-alert-group ${available ? "is-available" : ""}">
+          <div class="admin-alert-head">
+            <strong>${escapeHTML(product.name || "Produto")}</strong>
+            <span class="order-status ${available ? "is-ready" : "is-cancelled"}">${available ? `Chegou! ${product.stock} em estoque` : "Ainda esgotado"}</span>
+            <small>${people.length} ${people.length === 1 ? "pessoa esperando" : "pessoas esperando"}</small>
+          </div>
+          <ul>${people.map((alert) => {
+            const firstName = String(alert.name).split(" ")[0];
+            const text = `Olá, ${firstName}! Aqui é da Grenin Geek Store. O produto ${product.name} que você pediu para ser avisado(a) chegou! Garanta o seu: https://grenin-cmd.github.io/grenin-geek/produto/${productPageId(alert.product_id)}.html`;
+            return `<li data-stock-alert="${alert.id}">
+                <span><strong>${escapeHTML(alert.name)}</strong><small>${escapeHTML(formatPhone(alert.phone))} · pediu em ${new Date(alert.created_at).toLocaleDateString("pt-BR")}</small></span>
+                ${available ? `<a class="admin-order-whats" href="${whatsappTo(alert.phone, text)}" target="_blank" rel="noopener" data-alert-notify>Avisar no WhatsApp</a>` : ""}
+                <button type="button" class="admin-alert-remove" data-alert-remove aria-label="Remover pedido de aviso de ${escapeHTML(alert.name)}">Remover</button>
+              </li>`;
+          }).join("")}</ul>
+        </article>`;
+    }).join("");
+  } catch(error) {
+    setMessage(adminMessage, error.message, "error");
+  }
+}
+
+adminAlerts.addEventListener("click", async (event) => {
+  const row = event.target.closest("[data-stock-alert]");
+  if(!row) return;
+  const id = row.dataset.stockAlert;
+  if(event.target.closest("[data-alert-notify]")){
+    // O link abre o WhatsApp normalmente; aqui só marcamos como avisado.
+    apiRequest(`/admin/stock-alerts/${id}/notified`, { method: "POST", body: "{}" })
+      .then(() => { row.classList.add("is-done"); window.setTimeout(renderAdminAlerts, 1500); })
+      .catch((error) => setMessage(adminMessage, error.message, "error"));
+    return;
+  }
+  if(event.target.closest("[data-alert-remove]")){
+    if(!confirm("Remover este pedido de aviso?")) return;
+    try {
+      await apiRequest(`/admin/stock-alerts/${id}`, { method: "DELETE" });
+      await renderAdminAlerts();
+    } catch(error) {
+      setMessage(adminMessage, error.message, "error");
+    }
+  }
+});
+
+// ---------- Foto pelo painel: reduz no navegador e envia ----------
+function readAsDataURL(blob){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Não foi possível ler a foto."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shrinkImage(file, maxSize = 1200){
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Esse arquivo não parece ser uma foto."));
+      element.src = url;
+    });
+    const scale = Math.min(1, maxSize / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.naturalWidth * scale);
+    canvas.height = Math.round(image.naturalHeight * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const toBlob = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.85));
+    let blob = await toBlob("image/webp");
+    if(!blob || blob.type !== "image/webp") blob = await toBlob("image/jpeg");
+    if(!blob) throw new Error("Não foi possível preparar a foto.");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+adminPanel.addEventListener("change", async (event) => {
+  const fileInput = event.target.closest("[data-image-upload]");
+  if(!fileInput || !fileInput.files[0]) return;
+  const field = fileInput.closest("[data-image-field]");
+  const textInput = field.querySelector('input:not([type="file"])');
+  const preview = field.querySelector(".admin-image-preview");
+  const status = field.querySelector(".admin-upload-status");
+  status.textContent = "Enviando foto...";
+  status.className = "admin-upload-status";
+  try {
+    const blob = await shrinkImage(fileInput.files[0]);
+    const dataUrl = await readAsDataURL(blob);
+    const result = await apiRequest("/admin/images", { method: "POST", body: JSON.stringify({ contentType: blob.type, data: dataUrl.split(",")[1] }) });
+    textInput.value = result.url;
+    preview.src = result.url;
+    preview.classList.remove("is-hidden");
+    status.textContent = field.closest("[data-admin-product]") ? "Foto enviada! Clique em Salvar para trocar." : "Foto enviada!";
+    status.className = "admin-upload-status is-ok";
+  } catch(error) {
+    status.textContent = error.message;
+    status.className = "admin-upload-status is-error";
+  } finally {
+    fileInput.value = "";
+  }
 });
 
 // ---------- Recuperar e alterar senha ----------
@@ -1394,6 +1705,7 @@ async function initializeStore(){
   renderProducts();
   updateCart();
   addProductFromUrl();
+  openStockAlertFromUrl();
   await renderAccount();
 }
 
@@ -1409,6 +1721,18 @@ function addProductFromUrl(){
   if(!product || product.stock <= 0) return;
   if(getCartQuantity(id) === 0) addToCart(id);
   else openCart();
+}
+
+// Página de produto esgotado manda para "?avise=<id>": abre o pedido de aviso.
+function openStockAlertFromUrl(){
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("avise");
+  if(!id) return;
+  params.delete("avise");
+  const query = params.toString();
+  history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+  const product = PRODUCTS_BY_ID[id];
+  if(product && product.stock <= 0) openStockAlert(product);
 }
 
 initializeStore();

@@ -1458,3 +1458,61 @@ footer{
 .temp-password-box span{ color:var(--text-dim); font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; }
 .temp-password-box strong{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:1.5rem; letter-spacing:.08em; color:#72d6ad; }
 .temp-password-box textarea{ width:100%; resize:vertical; border:1px solid var(--ink-3); border-radius:7px; background:var(--ink-2,var(--ink)); color:var(--text); padding:8px; font:inherit; font-size:.82rem; }
+
+/* Abas do painel: 5 abas cabem quebrando linha no celular */
+.admin-tabs{ flex-wrap:wrap; }
+.admin-tab{ flex:1 1 auto; padding:0 10px; white-space:nowrap; }
+.admin-tab-badge{ display:inline-grid; place-items:center; min-width:19px; height:19px; margin-left:4px; padding:0 5px; border-radius:999px; background:#f87171; color:#fff; font-size:.68rem; font-weight:800; }
+
+/* Status do pedido */
+.order-status{ display:inline-block; margin-left:6px; padding:3px 8px; border-radius:999px; font-size:.66rem; font-weight:800; letter-spacing:.02em; text-transform:uppercase; vertical-align:middle; background:rgba(255,255,255,.08); color:var(--text-dim); }
+.order-status.is-new{ background:rgba(96,140,255,.16); color:#8fb0ff; }
+.order-status.is-progress{ background:rgba(245,197,66,.14); color:var(--gold); }
+.order-status.is-ready{ background:rgba(69,184,138,.15); color:#72d6ad; }
+.order-status.is-done{ background:rgba(255,255,255,.08); color:var(--text-dim); }
+.order-status.is-cancelled{ background:rgba(248,113,113,.12); color:#f87171; }
+
+/* Pedidos no painel */
+.admin-orders,.admin-alerts{ display:grid; gap:10px; margin-top:12px; }
+.admin-order{ display:grid; gap:8px; padding:14px; border:1px solid var(--ink-3); border-radius:10px; background:var(--ink); }
+.admin-order.is-new{ border-color:rgba(96,140,255,.55); box-shadow:0 0 0 1px rgba(96,140,255,.25) inset; }
+.admin-order.is-cancelled{ opacity:.6; }
+.admin-order-head{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.admin-order-head .order-status{ margin-left:0; }
+.admin-order-head small{ margin-left:auto; color:var(--text-dim); font-size:.76rem; }
+.admin-order-customer{ display:grid; gap:2px; }
+.admin-order-customer small{ color:var(--text-dim); font-size:.78rem; }
+.admin-order-address{ color:var(--text) !important; }
+.admin-order-items{ margin:0; padding-left:18px; color:var(--text); font-size:.84rem; }
+.admin-order-foot{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.admin-order-foot b{ color:var(--gold); font-family:var(--font-mono); }
+.admin-order-foot small{ color:var(--text-dim); font-size:.76rem; }
+.admin-order-status{ display:flex; align-items:center; gap:6px; margin-left:auto; color:var(--text-dim); font-size:.76rem; }
+.admin-order-status select{ min-height:38px; border:1px solid var(--ink-3); border-radius:7px; background:var(--ink-2); color:var(--text); padding:6px 8px; font:inherit; font-size:.84rem; }
+.admin-order-whats{ display:inline-flex; align-items:center; min-height:34px; padding:0 12px; border-radius:7px; background:#1f9d55; color:#fff; font-size:.8rem; font-weight:700; text-decoration:none; }
+.admin-order-whats:hover{ background:#25b863; }
+
+/* Avisos de estoque no painel */
+.admin-alert-group{ padding:14px; border:1px solid var(--ink-3); border-radius:10px; background:var(--ink); }
+.admin-alert-group.is-available{ border-color:rgba(69,184,138,.5); }
+.admin-alert-head{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-bottom:8px; }
+.admin-alert-head .order-status{ margin-left:0; }
+.admin-alert-head small{ color:var(--text-dim); font-size:.76rem; }
+.admin-alert-group ul{ display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+.admin-alert-group li{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:var(--ink-2); }
+.admin-alert-group li > span{ display:grid; flex:1 1 180px; }
+.admin-alert-group li small{ color:var(--text-dim); font-size:.76rem; }
+.admin-alert-group li.is-done{ opacity:.5; }
+.admin-alert-remove{ min-height:34px; padding:0 10px; border:1px solid var(--ink-3); border-radius:7px; background:transparent; color:var(--text-dim); font:inherit; font-size:.78rem; cursor:pointer; }
+
+/* Foto pelo painel */
+.admin-image-field{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.admin-image-field > input{ flex:1 1 220px; min-width:0; }
+.admin-image-label{ flex-basis:100%; color:var(--text-dim); font-size:.72rem; }
+.admin-upload-button{ display:inline-flex; align-items:center; min-height:40px; padding:0 14px; border-radius:7px; background:var(--ink-3); color:var(--text); font-size:.82rem; font-weight:700; cursor:pointer; white-space:nowrap; }
+.admin-upload-button:hover{ background:#3a3466; }
+.admin-image-preview{ width:64px; height:64px; object-fit:cover; border-radius:8px; border:1px solid var(--ink-3); background:#fff; }
+.admin-upload-status{ flex-basis:100%; color:var(--text-dim); font-size:.76rem; }
+.admin-upload-status.is-ok{ color:#4ade80; }
+.admin-upload-status.is-error{ color:#f87171; }
+.alert-panel{ max-width:460px; }
